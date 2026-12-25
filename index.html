@@ -1,0 +1,779 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <meta id="meta-theme-color" name="theme-color" content="#FAFAF9">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Paisawise">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <title>Paisawise</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" type="image/svg+xml" href="icons/icon.svg">
+  <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="icons/apple-touch-icon.png">
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem('finance.theme');
+        var prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+        var dark = saved === 'dark' || (saved !== 'light' && prefersDark);
+        if (dark) {
+          document.documentElement.classList.add('dark');
+          var meta = document.getElementById('meta-theme-color');
+          if (meta) meta.setAttribute('content', '#111111');
+        }
+      } catch (e) {}
+    })();
+  </script>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+  <!-- ====================================================================
+       1. LOGIN VIEW (No Forgot password, no hardcoded sample data)
+       ==================================================================== -->
+  <div id="view-login" class="login-shell" hidden>
+    <header class="login-topbar">
+      <div class="brand-mark">
+        <span class="brand-badge" aria-hidden="true">&#8377;</span>
+        <span class="brand-name">Paisawise</span>
+      </div>
+      <button id="login-theme-toggle" type="button" class="btn-outline btn-sm" aria-label="Toggle theme">
+        <span class="theme-icon-slot" aria-hidden="true"></span>
+        <span>Theme</span>
+      </button>
+    </header>
+
+    <main class="login-main">
+      <article class="card login-card">
+        <header class="login-header">
+          <h1 class="headline-lg">Sign in to Paisawise</h1>
+          <p class="body-md text-muted">Minimal rupee ledger and monthly budget tracker.</p>
+        </header>
+
+        <form id="login-form" class="login-form" novalidate>
+          <div class="field">
+            <label class="label-sm field-label" for="login-email">Email</label>
+            <div class="input-wrap">
+              <span class="input-icon-left" aria-hidden="true">
+                <svg class="icon-18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="2" y="4" width="20" height="16" rx="2"/>
+                  <path d="m22 7-10 5L2 7"/>
+                </svg>
+              </span>
+              <input id="login-email" class="input input-has-left" type="email" autocomplete="email" inputmode="email" placeholder="Enter your email" required>
+            </div>
+          </div>
+
+          <div class="field">
+            <label class="label-sm field-label" for="login-password">Password</label>
+            <div class="input-wrap">
+              <span class="input-icon-left" aria-hidden="true">
+                <svg class="icon-18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="3" y="11" width="18" height="11" rx="2"/>
+                  <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
+                </svg>
+              </span>
+              <input id="login-password" class="input input-has-left input-has-right" type="password" autocomplete="current-password" placeholder="Enter your password" required>
+              <button id="login-password-toggle" type="button" class="input-icon-btn" aria-label="Show password">
+                <svg class="icon-18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/>
+                  <circle cx="12" cy="12" r="3"/>
+                </svg>
+              </button>
+            </div>
+          </div>
+
+          <p id="login-error" class="form-error body-sm" role="alert" hidden></p>
+
+          <button id="login-submit" type="submit" class="btn-primary btn-block">Sign in</button>
+        </form>
+      </article>
+    </main>
+
+    <footer class="login-footer body-sm text-muted">
+      <svg class="icon-14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+        <path d="m9 12 2 2 4-4"/>
+      </svg>
+      <span>Same Supabase account as your other apps</span>
+    </footer>
+  </div>
+
+  <!-- ====================================================================
+       2. APP SHELL (Single Responsive DOM: Sidebar on Desktop, Bottom Tabs on Mobile)
+       ==================================================================== -->
+  <div id="app-shell" class="app-shell" hidden>
+
+    <!-- Desktop left sidebar -->
+    <aside class="sidebar" aria-label="Primary navigation">
+      <div class="sidebar-top">
+        <div class="brand-mark sidebar-brand">
+          <span class="brand-badge brand-badge-round" aria-hidden="true">&#8377;</span>
+          <span class="brand-name">Paisawise</span>
+        </div>
+
+        <button id="sidebar-add-btn" type="button" class="btn-primary btn-block sidebar-add">
+          <span class="btn-add-label">
+            <svg class="icon-16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 5v14M5 12h14"/>
+            </svg>
+            <span>Add transaction</span>
+          </span>
+          <kbd class="kbd kbd-on-accent" aria-hidden="true">N</kbd>
+        </button>
+
+        <nav class="sidebar-nav">
+          <button type="button" class="nav-item is-active" data-nav="today">
+            <svg class="icon-18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="3" y="4" width="18" height="18" rx="2"/>
+              <path d="M16 2v4M8 2v4M3 10h18"/>
+            </svg>
+            <span>Today</span>
+          </button>
+          <button type="button" class="nav-item" data-nav="month">
+            <svg class="icon-18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="3" y="4" width="18" height="18" rx="2"/>
+              <path d="M16 2v4M8 2v4M3 10h18M8 14h.01M12 14h.01M16 14h.01M8 18h.01M12 18h.01"/>
+            </svg>
+            <span>Month</span>
+          </button>
+          <button type="button" class="nav-item" data-nav="budgets">
+            <svg class="icon-18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1"/>
+              <path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4"/>
+            </svg>
+            <span>Budgets</span>
+          </button>
+          <button type="button" class="nav-item" data-nav="settings">
+            <svg class="icon-18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="3"/>
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+            </svg>
+            <span>Settings</span>
+          </button>
+        </nav>
+      </div>
+
+      <div class="sidebar-footer">
+        <button id="sidebar-sync-btn" type="button" class="sidebar-util-btn" title="Sync now">
+          <span class="sync-dot" id="sidebar-sync-dot" aria-hidden="true"></span>
+          <span id="sidebar-sync-label">Synced</span>
+        </button>
+        <button id="sidebar-theme-btn" type="button" class="sidebar-util-btn">
+          <span class="theme-icon-slot" aria-hidden="true"></span>
+          <span>Toggle theme</span>
+        </button>
+      </div>
+    </aside>
+
+    <!-- Main workspace -->
+    <main class="workspace" id="workspace">
+
+      <!-- Global offline / sync-error banner (visible on every tab) -->
+      <div id="offline-banner" class="banner banner-warning banner-global" role="status" hidden>
+        <span class="banner-inline-msg">
+          <svg class="icon-16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M1 1l22 22M16.72 11.06A10.94 10.94 0 0 1 19 12.55M5 12.55a10.94 10.94 0 0 1 5.17-2.39M10.71 5.05A16 16 0 0 1 22.58 9M1.42 9a15.91 15.91 0 0 1 4.7-2.88M8.53 16.11a6 6 0 0 1 6.95 0M12 20h.01"/>
+          </svg>
+          <span id="offline-banner-text">Offline — changes saved locally</span>
+        </span>
+        <button id="banner-retry-sync-btn" type="button" class="banner-action-btn" hidden>Retry</button>
+      </div>
+
+      <!-- In-app reminder / 1st-of-month summary banner -->
+      <div id="inapp-banner" class="banner banner-accent banner-global" role="status" hidden>
+        <div class="inapp-banner-copy">
+          <strong id="inapp-banner-title"></strong>
+          <span id="inapp-banner-body"></span>
+        </div>
+        <div class="inapp-banner-actions">
+          <button id="inapp-banner-primary" type="button" class="banner-action-btn banner-action-primary"></button>
+          <button id="inapp-banner-dismiss" type="button" class="banner-action-btn">Dismiss</button>
+        </div>
+      </div>
+
+      <!-- TODAY VIEW -->
+      <section id="page-today" class="page" data-page="today" aria-label="Today">
+        <header class="page-header">
+          <div>
+            <h1 class="headline-lg">Today</h1>
+            <p id="today-date-label" class="body-sm text-muted"></p>
+          </div>
+          <div class="header-actions-mobile">
+            <button id="mobile-sync-pill" type="button" class="sync-pill" title="Sync now">
+              <span class="sync-dot" id="mobile-sync-dot" aria-hidden="true"></span>
+              <span id="mobile-sync-label">Synced</span>
+            </button>
+            <button id="mobile-theme-btn" type="button" class="icon-circle-btn" aria-label="Toggle theme">
+              <span class="theme-icon-slot" aria-hidden="true"></span>
+            </button>
+          </div>
+        </header>
+
+        <div class="two-col-grid">
+          <div class="col-summary">
+            <article class="card summary-hero-card">
+              <div class="summary-hero-top">
+                <span class="body-sm text-muted">Spent today</span>
+                <span id="today-count-mobile" class="body-sm text-muted mobile-only tabular-nums">0 entries</span>
+              </div>
+              <div id="today-spent-total" class="display-lg tabular-nums">&#8377;0</div>
+              <div class="summary-hero-meta desktop-only">
+                <span class="body-sm text-muted">Entries logged</span>
+                <span id="today-count-desktop" class="label-lg tabular-nums">0</span>
+              </div>
+              <div id="today-extra-totals" class="summary-extra-totals" hidden></div>
+            </article>
+
+            <article id="today-by-tag-card" class="card summary-list-card">
+              <h2 class="title-md">Today by tag</h2>
+              <p class="body-xs text-muted card-hint">Counts main tag only (first tag).</p>
+              <ul id="today-by-tag-list" class="breakdown-list"></ul>
+            </article>
+
+            <article id="today-balances-card" class="card summary-list-card" hidden>
+              <div class="settings-card-head">
+                <h2 class="title-md">Account balances</h2>
+                <span class="body-xs text-muted">Approx.</span>
+              </div>
+              <ul id="today-balances-list" class="breakdown-list"></ul>
+            </article>
+          </div>
+
+          <div class="col-detail">
+            <div class="section-row-head">
+              <h2 class="label-lg">Transactions</h2>
+              <span class="body-sm text-muted desktop-only">Press <kbd class="kbd">N</kbd> to add</span>
+            </div>
+            <div id="today-tx-container"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- MONTH VIEW -->
+      <section id="page-month" class="page" data-page="month" aria-label="Month" hidden>
+        <header class="page-header page-header-month">
+          <div class="month-switcher">
+            <button type="button" class="icon-circle-btn js-month-prev" aria-label="Previous month">
+              <svg class="icon-18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="m15 18-6-6 6-6"/>
+              </svg>
+            </button>
+            <h1 id="month-heading-label" class="headline-lg month-heading"></h1>
+            <button type="button" class="icon-circle-btn js-month-next" aria-label="Next month">
+              <svg class="icon-18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="m9 18 6-6-6-6"/>
+              </svg>
+            </button>
+          </div>
+          <div class="header-actions-mobile">
+            <button type="button" class="icon-circle-btn js-theme-toggle" aria-label="Toggle theme">
+              <span class="theme-icon-slot" aria-hidden="true"></span>
+            </button>
+          </div>
+        </header>
+
+        <div class="two-col-grid">
+          <div class="col-summary">
+            <div class="stat-pair-grid">
+              <article class="card stat-mini-card">
+                <span class="body-sm text-muted">Income</span>
+                <div id="month-income-total" class="headline-md text-accent tabular-nums">&#8377;0</div>
+              </article>
+              <article class="card stat-mini-card">
+                <span class="body-sm text-muted">Total spent</span>
+                <div id="month-expense-total" class="headline-md tabular-nums">&#8377;0</div>
+              </article>
+            </div>
+
+            <article id="month-net-strip" class="card stat-net-strip" hidden></article>
+
+            <article id="month-overview-card" class="card summary-list-card" hidden>
+              <div class="settings-card-head">
+                <h2 class="title-md">Monthly overview</h2>
+                <span id="month-avg-label" class="body-xs text-muted tabular-nums"></span>
+              </div>
+              <div id="month-compare-bars" class="overview-compare"></div>
+              <div id="month-daily-chart" class="daily-chart" aria-label="Daily spending chart"></div>
+              <div id="month-peak-label" class="body-xs text-muted tabular-nums overview-foot"></div>
+            </article>
+
+            <article id="month-mode-card" class="card summary-list-card" hidden>
+              <h2 class="title-md">By payment mode</h2>
+              <div id="month-mode-list" class="progress-breakdown"></div>
+            </article>
+
+            <article id="month-by-tag-card" class="card summary-list-card">
+              <h2 class="title-md">Spending by tag</h2>
+              <p class="body-xs text-muted card-hint">Counts main tag only.</p>
+              <div id="month-by-tag-list" class="progress-breakdown"></div>
+            </article>
+          </div>
+
+          <div class="col-detail">
+            <div class="month-controls">
+              <div id="month-tag-filters" class="filter-chip-row" role="tablist" aria-label="Filter by main tag"></div>
+              <div class="month-filter-inputs">
+                <div class="input-wrap search-wrap">
+                  <span class="input-icon-left" aria-hidden="true">
+                    <svg class="icon-16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                      <circle cx="11" cy="11" r="8"/>
+                      <path d="m21 21-4.3-4.3"/>
+                    </svg>
+                  </span>
+                  <input id="month-search-input" class="input input-sm input-has-left" type="search" placeholder="Search notes, account, or tag">
+                </div>
+                <select id="month-account-filter" class="input input-sm select-input" aria-label="Filter by account">
+                  <option value="all">All accounts</option>
+                </select>
+              </div>
+            </div>
+            <div id="month-tx-container"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- BUDGETS VIEW -->
+      <section id="page-budgets" class="page" data-page="budgets" aria-label="Budgets" hidden>
+        <header class="page-header page-header-budgets">
+          <div class="budgets-title-row">
+            <div>
+              <h1 class="headline-lg">Budgets</h1>
+              <p id="budgets-subtitle" class="body-sm text-muted"></p>
+            </div>
+            <button type="button" class="icon-circle-btn mobile-only js-theme-toggle" aria-label="Toggle theme">
+              <span class="theme-icon-slot" aria-hidden="true"></span>
+            </button>
+          </div>
+          <div class="budgets-header-actions">
+            <div class="month-switcher month-switcher-compact">
+              <button type="button" class="icon-circle-btn icon-circle-sm js-month-prev" aria-label="Previous month">
+                <svg class="icon-16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="m15 18-6-6 6-6"/>
+                </svg>
+              </button>
+              <button type="button" class="icon-circle-btn icon-circle-sm js-month-next" aria-label="Next month">
+                <svg class="icon-16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="m9 18 6-6-6-6"/>
+                </svg>
+              </button>
+            </div>
+            <button id="add-budget-btn" type="button" class="btn-primary btn-sm">+ Add budget</button>
+          </div>
+        </header>
+
+        <div class="two-col-grid">
+          <div class="col-summary">
+            <article class="card summary-hero-card">
+              <span class="body-sm text-muted">Total budgeted</span>
+              <div id="budgets-total-limit" class="display-lg tabular-nums">&#8377;0</div>
+              <div class="budget-summary-rows">
+                <div class="budget-summary-row">
+                  <span class="body-sm text-muted">Spent so far</span>
+                  <span id="budgets-total-spent" class="label-lg tabular-nums">&#8377;0 (0%)</span>
+                </div>
+                <div class="budget-summary-row">
+                  <span class="body-sm text-muted">Over budget</span>
+                  <span id="budgets-over-count" class="label-lg tabular-nums">0 tags</span>
+                </div>
+              </div>
+              <p class="body-xs text-muted card-hint">Tracked by each expense's main tag only.</p>
+            </article>
+          </div>
+
+          <div class="col-detail">
+            <div id="budgets-list-container" class="budgets-stack"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- SETTINGS VIEW -->
+      <section id="page-settings" class="page" data-page="settings" aria-label="Settings" hidden>
+        <header class="page-header">
+          <div>
+            <h1 class="headline-lg">Settings</h1>
+            <p id="settings-email-label" class="body-sm text-muted"></p>
+          </div>
+          <div class="header-actions-mobile">
+            <button type="button" class="icon-circle-btn js-theme-toggle" aria-label="Toggle theme">
+              <span class="theme-icon-slot" aria-hidden="true"></span>
+            </button>
+          </div>
+        </header>
+
+        <div class="settings-grid">
+          <div class="settings-col">
+            <article class="card settings-card">
+              <div class="settings-card-head">
+                <h2 class="title-md">Accounts</h2>
+                <button id="add-account-btn" type="button" class="btn-text-accent">+ Add account</button>
+              </div>
+              <div id="settings-accounts-list"></div>
+            </article>
+
+            <article class="card settings-card">
+              <div class="settings-card-head">
+                <h2 class="title-md">Tags</h2>
+                <button id="add-tag-btn" type="button" class="btn-text-accent">+ New tag</button>
+              </div>
+              <div id="settings-tags-list"></div>
+            </article>
+          </div>
+
+          <div class="settings-col">
+            <article class="card settings-card">
+              <h2 class="title-md">Appearance</h2>
+              <div class="segmented" role="group" aria-label="Theme">
+                <button type="button" class="segmented-btn" data-theme-choice="light">Light</button>
+                <button type="button" class="segmented-btn" data-theme-choice="dark">Dark</button>
+              </div>
+            </article>
+
+            <article class="card settings-card">
+              <div class="settings-row-split">
+                <div>
+                  <h2 class="title-md">Sync</h2>
+                  <p id="settings-sync-detail" class="body-sm text-muted">Checking status...</p>
+                </div>
+                <button id="settings-sync-now-btn" type="button" class="btn-outline btn-sm">Sync now</button>
+              </div>
+            </article>
+
+            <article class="card settings-card">
+              <div>
+                <h2 class="title-md">Backup &amp; export</h2>
+                <p class="body-sm text-muted">CSV for spreadsheets, or JSON for full restore</p>
+              </div>
+              <div class="backup-btn-row">
+                <button id="export-csv-btn" type="button" class="btn-outline btn-sm">Export CSV</button>
+                <button id="export-json-btn" type="button" class="btn-outline btn-sm">Export JSON</button>
+                <button id="import-json-btn" type="button" class="btn-outline btn-sm">Import JSON</button>
+                <input id="import-json-input" type="file" accept="application/json,.json" hidden>
+              </div>
+            </article>
+
+            <article id="settings-install-card" class="card settings-card" hidden>
+              <div class="settings-row-split">
+                <div>
+                  <h2 class="title-md">Install app</h2>
+                  <p class="body-sm text-muted">Add Paisawise to your home screen or desktop</p>
+                </div>
+                <button id="install-app-btn" type="button" class="btn-primary btn-sm">Install</button>
+              </div>
+            </article>
+
+            <article class="card settings-card">
+              <div class="settings-row-split">
+                <div>
+                  <h2 class="title-md">Daily reminders</h2>
+                  <p class="body-sm text-muted">Sent in IST even if you've already logged today</p>
+                </div>
+                <label class="switch" aria-label="Enable daily reminders">
+                  <input id="reminders-master-toggle" type="checkbox" checked>
+                  <span class="switch-track"></span>
+                </label>
+              </div>
+              <div id="reminders-slots-list" class="reminders-list"></div>
+            </article>
+
+            <article class="card settings-card">
+              <div class="settings-row-split">
+                <div>
+                  <h2 class="title-md">Monthly summary</h2>
+                  <p class="body-sm text-muted">Shown on the 1st of each month (IST)</p>
+                </div>
+                <label class="switch" aria-label="Enable monthly summary">
+                  <input id="monthly-summary-toggle" type="checkbox" checked>
+                  <span class="switch-track"></span>
+                </label>
+              </div>
+              <div class="reminder-slot-row">
+                <span class="body-sm text-muted">Display time (IST)</span>
+                <input id="monthly-summary-time" class="input input-sm tabular-nums reminder-time-input" type="time" value="09:00">
+              </div>
+            </article>
+
+            <article class="card settings-card">
+              <div class="settings-row-split">
+                <div>
+                  <h2 class="title-md">Account session</h2>
+                  <p id="settings-session-note" class="body-sm text-muted">Signed in</p>
+                </div>
+                <button id="signout-btn" type="button" class="btn-danger-outline btn-sm">Sign out</button>
+              </div>
+            </article>
+          </div>
+        </div>
+      </section>
+
+    </main>
+
+    <!-- Mobile floating action button -->
+    <button id="mobile-fab" type="button" class="fab" aria-label="Add transaction">
+      <svg class="icon-24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M12 5v14M5 12h14"/>
+      </svg>
+    </button>
+
+    <!-- Mobile fixed bottom tab bar -->
+    <nav class="bottom-nav" aria-label="Mobile navigation">
+      <button type="button" class="bottom-nav-item is-active" data-nav="today">
+        <svg class="icon-20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="3" y="4" width="18" height="18" rx="2"/>
+          <path d="M16 2v4M8 2v4M3 10h18"/>
+        </svg>
+        <span>Today</span>
+      </button>
+      <button type="button" class="bottom-nav-item" data-nav="month">
+        <svg class="icon-20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="3" y="4" width="18" height="18" rx="2"/>
+          <path d="M16 2v4M8 2v4M3 10h18M8 14h.01M12 14h.01M16 14h.01M8 18h.01M12 18h.01"/>
+        </svg>
+        <span>Month</span>
+      </button>
+      <button type="button" class="bottom-nav-item" data-nav="budgets">
+        <svg class="icon-20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1"/>
+          <path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4"/>
+        </svg>
+        <span>Budgets</span>
+      </button>
+      <button type="button" class="bottom-nav-item" data-nav="settings">
+        <svg class="icon-20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="3"/>
+          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+        </svg>
+        <span>Settings</span>
+      </button>
+    </nav>
+  </div>
+
+  <!-- ====================================================================
+       3. ADD / EDIT TRANSACTION DRAWER (Bottom Sheet on Phone, Right Panel on Laptop)
+       ==================================================================== -->
+  <div id="tx-drawer-backdrop" class="drawer-backdrop" hidden></div>
+  <aside id="tx-drawer" class="tx-drawer" role="dialog" aria-modal="true" aria-labelledby="tx-drawer-title" hidden>
+    <div class="sheet-handle mobile-only" aria-hidden="true"></div>
+    <header class="drawer-header">
+      <div class="drawer-title-group">
+        <h2 id="tx-drawer-title" class="headline-md">Add transaction</h2>
+        <kbd class="kbd desktop-only" aria-hidden="true">N</kbd>
+      </div>
+      <button id="tx-drawer-close" type="button" class="icon-circle-btn icon-circle-subtle" aria-label="Close">
+        <svg class="icon-18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M18 6 6 18M6 6l12 12"/>
+        </svg>
+      </button>
+    </header>
+
+    <form id="tx-form" class="drawer-body" novalidate>
+      <div class="segmented segmented-3" role="group" aria-label="Transaction type">
+        <button type="button" class="segmented-btn is-active" data-tx-type="expense">Expense</button>
+        <button type="button" class="segmented-btn" data-tx-type="income">Income</button>
+        <button type="button" class="segmented-btn" data-tx-type="transfer">Transfer</button>
+      </div>
+
+      <div id="tx-no-accounts-notice" class="banner banner-warning" hidden>
+        <span>Add an account in Settings before saving a transaction.</span>
+        <button id="tx-goto-accounts-btn" type="button" class="btn-text-accent">Go to Settings</button>
+      </div>
+
+      <div class="field">
+        <label class="label-sm field-label" for="tx-amount">Amount</label>
+        <div class="amount-input-wrap">
+          <span class="amount-prefix" aria-hidden="true">&#8377;</span>
+          <input id="tx-amount" class="amount-input tabular-nums" type="text" inputmode="decimal" autocomplete="off" placeholder="0" required>
+        </div>
+      </div>
+
+      <div class="field">
+        <label id="tx-desc-label" class="label-sm field-label" for="tx-desc">Spent on</label>
+        <input id="tx-desc" class="input" type="text" maxlength="200" placeholder="Add a short note">
+      </div>
+
+      <div id="tx-tags-section" class="field">
+        <div class="field-label-row">
+          <span class="label-sm field-label">Tags</span>
+          <span class="body-xs text-muted">First tag is main (for budgets &amp; %)</span>
+        </div>
+
+        <div id="tx-selected-tags" class="selected-tags-bar" hidden></div>
+        <div id="tx-tag-chips" class="chip-grid"></div>
+
+        <div id="tx-inline-tag-row" class="inline-tag-create" hidden>
+          <input id="tx-inline-tag-input" class="input input-sm" type="text" maxlength="60" placeholder="New tag name">
+          <button id="tx-inline-tag-save" type="button" class="btn-primary btn-sm">Add</button>
+          <button id="tx-inline-tag-cancel" type="button" class="btn-outline btn-sm">Cancel</button>
+        </div>
+      </div>
+
+      <div class="field-row-responsive">
+        <div class="field">
+          <label id="tx-account-label" class="label-sm field-label" for="tx-account">Account</label>
+          <select id="tx-account" class="input select-input" required></select>
+        </div>
+        <div id="tx-to-account-field" class="field" hidden>
+          <label class="label-sm field-label" for="tx-to-account">To account</label>
+          <select id="tx-to-account" class="input select-input"></select>
+        </div>
+      </div>
+
+      <p id="tx-balance-preview" class="balance-preview body-xs tabular-nums" hidden></p>
+
+      <div id="tx-payment-mode-field" class="field">
+        <span class="label-sm field-label">Paid via</span>
+        <div class="segmented segmented-3" role="group" aria-label="Payment mode">
+          <button type="button" class="segmented-btn is-active" data-payment-mode="upi">UPI</button>
+          <button type="button" class="segmented-btn" data-payment-mode="cash">Cash</button>
+          <button type="button" class="segmented-btn" data-payment-mode="card">Card</button>
+        </div>
+      </div>
+
+      <div class="field-row-2">
+        <div class="field">
+          <label class="label-sm field-label" for="tx-date">Date (IST)</label>
+          <input id="tx-date" class="input tabular-nums" type="date" required>
+        </div>
+        <div class="field">
+          <label class="label-sm field-label" for="tx-time">Time (IST)</label>
+          <input id="tx-time" class="input tabular-nums" type="time" required>
+        </div>
+      </div>
+
+      <p id="tx-form-error" class="form-error body-sm" role="alert" hidden></p>
+
+      <div class="drawer-footer">
+        <div id="tx-delete-row" class="tx-delete-row" hidden>
+          <div id="tx-edit-secondary-actions" class="tx-edit-secondary">
+            <button id="tx-repeat-btn" type="button" class="btn-outline btn-sm">Repeat today</button>
+            <button id="tx-delete-btn" type="button" class="btn-danger-outline btn-sm">Delete</button>
+          </div>
+          <div id="tx-delete-confirm" class="tx-delete-confirm" hidden>
+            <span class="body-sm text-danger">Delete this entry?</span>
+            <button id="tx-delete-yes" type="button" class="btn-danger btn-sm">Delete</button>
+            <button id="tx-delete-no" type="button" class="btn-outline btn-sm">Cancel</button>
+          </div>
+        </div>
+        <button id="tx-save-btn" type="submit" class="btn-primary btn-block">Save transaction</button>
+      </div>
+    </form>
+  </aside>
+
+  <!-- ====================================================================
+       4. ACCOUNT MODAL
+       ==================================================================== -->
+  <div id="account-modal-backdrop" class="modal-backdrop" hidden>
+    <div class="modal card" role="dialog" aria-modal="true" aria-labelledby="account-modal-title">
+      <header class="drawer-header">
+        <h2 id="account-modal-title" class="headline-md">Add account</h2>
+        <button id="account-modal-close" type="button" class="icon-circle-btn icon-circle-subtle" aria-label="Close">
+          <svg class="icon-18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M18 6 6 18M6 6l12 12"/>
+          </svg>
+        </button>
+      </header>
+      <form id="account-form" class="modal-form" novalidate>
+        <div class="field">
+          <label class="label-sm field-label" for="account-name">Name</label>
+          <input id="account-name" class="input" type="text" maxlength="80" placeholder="Enter account name" required>
+        </div>
+        <div class="field">
+          <label class="label-sm field-label" for="account-opening">Opening balance (&#8377;)</label>
+          <input id="account-opening" class="input tabular-nums" type="text" inputmode="decimal" placeholder="0" value="0">
+          <span class="body-xs text-muted">Use a minus sign (e.g. -5000) for an existing credit card balance.</span>
+        </div>
+        <p id="account-form-error" class="form-error body-sm" role="alert" hidden></p>
+        <div class="modal-actions">
+          <button id="account-delete-btn" type="button" class="btn-danger-outline btn-sm" hidden>Delete</button>
+          <div class="modal-actions-right">
+            <button id="account-cancel-btn" type="button" class="btn-outline btn-sm">Cancel</button>
+            <button id="account-save-btn" type="submit" class="btn-primary btn-sm">Save account</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ====================================================================
+       5. TAG MODAL
+       ==================================================================== -->
+  <div id="tag-modal-backdrop" class="modal-backdrop" hidden>
+    <div class="modal card" role="dialog" aria-modal="true" aria-labelledby="tag-modal-title">
+      <header class="drawer-header">
+        <h2 id="tag-modal-title" class="headline-md">New tag</h2>
+        <button id="tag-modal-close" type="button" class="icon-circle-btn icon-circle-subtle" aria-label="Close">
+          <svg class="icon-18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M18 6 6 18M6 6l12 12"/>
+          </svg>
+        </button>
+      </header>
+      <form id="tag-form" class="modal-form" novalidate>
+        <div class="field">
+          <label class="label-sm field-label" for="tag-name">Tag name</label>
+          <input id="tag-name" class="input" type="text" maxlength="60" placeholder="Enter tag name" required>
+        </div>
+        <p id="tag-form-error" class="form-error body-sm" role="alert" hidden></p>
+        <div class="modal-actions">
+          <button id="tag-delete-btn" type="button" class="btn-danger-outline btn-sm" hidden>Delete</button>
+          <div class="modal-actions-right">
+            <button id="tag-cancel-btn" type="button" class="btn-outline btn-sm">Cancel</button>
+            <button id="tag-save-btn" type="submit" class="btn-primary btn-sm">Save tag</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ====================================================================
+       6. BUDGET MODAL
+       ==================================================================== -->
+  <div id="budget-modal-backdrop" class="modal-backdrop" hidden>
+    <div class="modal card" role="dialog" aria-modal="true" aria-labelledby="budget-modal-title">
+      <header class="drawer-header">
+        <h2 id="budget-modal-title" class="headline-md">Add budget</h2>
+        <button id="budget-modal-close" type="button" class="icon-circle-btn icon-circle-subtle" aria-label="Close">
+          <svg class="icon-18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M18 6 6 18M6 6l12 12"/>
+          </svg>
+        </button>
+      </header>
+      <form id="budget-form" class="modal-form" novalidate>
+        <div class="field">
+          <label class="label-sm field-label" for="budget-tag">Main tag</label>
+          <select id="budget-tag" class="input select-input" required></select>
+        </div>
+        <div class="field">
+          <label class="label-sm field-label" for="budget-limit">Monthly limit (&#8377;)</label>
+          <input id="budget-limit" class="input tabular-nums" type="text" inputmode="decimal" placeholder="0" required>
+          <span id="budget-month-note" class="body-xs text-muted"></span>
+        </div>
+        <p id="budget-form-error" class="form-error body-sm" role="alert" hidden></p>
+        <div class="modal-actions">
+          <button id="budget-delete-btn" type="button" class="btn-danger-outline btn-sm" hidden>Delete</button>
+          <div class="modal-actions-right">
+            <button id="budget-cancel-btn" type="button" class="btn-outline btn-sm">Cancel</button>
+            <button id="budget-save-btn" type="submit" class="btn-primary btn-sm">Save budget</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ====================================================================
+       7. TOAST NOTIFICATION
+       ==================================================================== -->
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+  <script src="js/format.js"></script>
+  <script src="js/store.js"></script>
+  <script src="js/ledger.js"></script>
+  <script src="js/sync.js"></script>
+  <script src="js/ui-forms.js"></script>
+  <script src="js/notifications.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
