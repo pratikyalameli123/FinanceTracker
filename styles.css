@@ -1010,10 +1010,10 @@ html.dark .select-input {
 .tx-row {
   width: 100%;
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
-  gap: 14px;
-  padding: 14px 16px;
+  gap: 12px;
+  padding: 12px 14px;
   text-align: left;
   background: transparent;
   transition: background 100ms ease-out;
@@ -1029,26 +1029,18 @@ html.dark .select-input {
 
 .tx-row-left {
   display: flex;
-  flex-direction: column;
-  gap: 5px;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
   min-width: 0;
   flex: 1;
 }
 
 .tx-row-right {
   display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 3px;
-  flex-shrink: 0;
-}
-
-.tx-title-line {
-  display: flex;
   align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-  min-width: 0;
+  gap: 12px;
+  flex-shrink: 0;
 }
 
 .tx-title {
@@ -1069,6 +1061,7 @@ html.dark .select-input {
   gap: 6px;
   font-size: 12px;
   min-width: 0;
+  width: 100%;
 }
 
 .tx-type-badge {
@@ -1098,10 +1091,10 @@ html.dark .select-input {
 }
 
 .tx-account-name {
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 600;
   color: var(--text);
-  overflow-wrap: anywhere;
+  white-space: nowrap;
 }
 
 .tx-mode-text {
@@ -1111,16 +1104,9 @@ html.dark .select-input {
   white-space: nowrap;
 }
 
-.tx-tags-row {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 5px;
-  padding-top: 1px;
-}
-
-.tx-time {
-  font-size: 11px;
+.tx-time,
+.tx-time-inline {
+  font-size: 12px;
   color: var(--muted);
   white-space: nowrap;
 }
@@ -2443,7 +2429,28 @@ html.dark .select-input {
   }
 
   .tx-row {
-    padding: 15px 20px;
+    padding: 12px 18px;
+    gap: 16px;
+  }
+
+  .tx-row-left {
+    flex-wrap: nowrap;
+    gap: 10px;
+  }
+
+  .tx-title {
+    flex: 0 1 auto;
+  }
+
+  .tx-account-line {
+    width: auto;
+    flex-wrap: nowrap;
+    flex-shrink: 0;
+  }
+
+  .tx-amount {
+    min-width: 74px;
+    text-align: right;
   }
 
   .tx-drawer {

@@ -217,20 +217,19 @@
 
     return '<button type="button" class="tx-row" data-edit-tx="' + F.escapeHtml(tx.id) + '">'
       + '<div class="tx-row-left">'
-      + '<div class="tx-title-line">'
       + '<span class="tx-title">' + F.escapeHtml(title) + '</span>'
       + (pending ? '<span class="sync-pending-chip">Sync pending</span>' : '')
-      + '</div>'
       + '<div class="tx-account-line">'
       + '<span class="tx-type-badge is-' + F.escapeHtml(tx.type) + '">' + F.escapeHtml(typeLabel) + '</span>'
       + '<span class="tx-account-name">' + F.escapeHtml(acctText) + '</span>'
       + (modeText ? '<span class="tx-mode-text">\u00B7 ' + F.escapeHtml(modeText) + '</span>' : '')
+      + tagsHtml
+      + (timeLabel ? '<span class="tx-time-inline tabular-nums mobile-only">\u00B7 ' + F.escapeHtml(timeLabel) + '</span>' : '')
       + '</div>'
-      + (tagsHtml ? '<div class="tx-tags-row">' + tagsHtml + '</div>' : '')
       + '</div>'
       + '<div class="tx-row-right">'
+      + (timeLabel ? '<span class="tx-time tabular-nums desktop-only">' + F.escapeHtml(timeLabel) + '</span>' : '')
       + '<span class="' + amtClass + '">' + F.escapeHtml(amtStr) + '</span>'
-      + (timeLabel ? '<span class="tx-time tabular-nums">' + F.escapeHtml(timeLabel) + '</span>' : '')
       + '</div>'
       + '</button>';
   }
