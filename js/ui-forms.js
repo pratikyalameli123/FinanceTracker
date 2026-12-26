@@ -634,6 +634,7 @@
     var acct = editingAccountId ? S.getById('finance_accounts', editingAccountId) : null;
     var delBtn = el('account-delete-btn');
     delBtn.textContent = 'Delete';
+    el('account-save-btn').disabled = false;
 
     if (acct) {
       el('account-modal-title').textContent = 'Edit account';
@@ -700,11 +701,15 @@
       deleted_at: null
     };
 
+    var saveBtn = el('account-save-btn');
+    saveBtn.disabled = true;
     S.putLocalAndQueue('finance_accounts', record).then(function () {
+      saveBtn.disabled = false;
       closeAccountModal();
       hooks.onToast(existing ? 'Account updated' : 'Account added');
       Sync.schedulePush();
     }).catch(function (err) {
+      saveBtn.disabled = false;
       showError('account-form-error', err.message || 'Could not save account.');
     });
   }
@@ -746,6 +751,7 @@
     var tag = editingTagId ? S.getById('finance_tags', editingTagId) : null;
     var delBtn = el('tag-delete-btn');
     delBtn.textContent = 'Delete';
+    el('tag-save-btn').disabled = false;
 
     if (tag) {
       el('tag-modal-title').textContent = 'Edit tag';
@@ -799,11 +805,15 @@
       deleted_at: null
     };
 
+    var saveBtn = el('tag-save-btn');
+    saveBtn.disabled = true;
     S.putLocalAndQueue('finance_tags', record).then(function () {
+      saveBtn.disabled = false;
       closeTagModal();
       hooks.onToast(existing ? 'Tag updated' : 'Tag added');
       Sync.schedulePush();
     }).catch(function (err) {
+      saveBtn.disabled = false;
       showError('tag-form-error', err.message || 'Could not save tag.');
     });
   }
@@ -957,11 +967,15 @@
     };
 
     var isEdit = Boolean(editingBudgetId);
+    var saveBtn = el('budget-save-btn');
+    saveBtn.disabled = true;
     S.putLocalAndQueue('finance_budgets', record).then(function () {
+      saveBtn.disabled = false;
       closeBudgetModal();
       hooks.onToast(isEdit ? 'Budget updated' : 'Budget added');
       Sync.schedulePush();
     }).catch(function (err) {
+      saveBtn.disabled = false;
       showError('budget-form-error', err.message || 'Could not save budget.');
     });
   }

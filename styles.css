@@ -1138,6 +1138,7 @@ html.dark .select-input {
   font-size: 11px;
   font-weight: 600;
   white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .tx-amount {
@@ -1163,6 +1164,16 @@ html.dark .select-input {
   align-items: flex-start;
   gap: 8px;
   padding: 24px 20px;
+}
+
+.today-empty-inline {
+  margin-bottom: 14px;
+}
+
+.today-more-wrap {
+  display: flex;
+  justify-content: center;
+  margin-top: 14px;
 }
 
 /* ==========================================================================
@@ -2434,18 +2445,19 @@ html.dark .select-input {
   }
 
   .tx-row-left {
-    flex-wrap: nowrap;
-    gap: 10px;
+    flex-wrap: wrap;
+    gap: 6px 10px;
   }
 
   .tx-title {
     flex: 0 1 auto;
+    min-width: 80px;
   }
 
   .tx-account-line {
     width: auto;
-    flex-wrap: nowrap;
-    flex-shrink: 0;
+    flex-wrap: wrap;
+    min-width: 0;
   }
 
   .tx-amount {

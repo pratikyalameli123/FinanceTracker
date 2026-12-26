@@ -42,10 +42,13 @@
   function getSettingsRow() {
     var userId = getUserId();
     var rows = S.getRows('finance_settings');
+    var fallback = null;
     for (var i = 0; i < rows.length; i++) {
-      if (!rows[i].deleted_at && (!userId || rows[i].user_id === userId)) return rows[i];
+      if (userId && rows[i].user_id !== userId) continue;
+      if (!rows[i].deleted_at) return rows[i];
+      if (!fallback) fallback = rows[i];
     }
-    return rows.length > 0 ? rows[0] : null;
+    return fallback;
   }
 
   function getReminderRows() {
@@ -195,14 +198,16 @@
      In-App Reminder & Monthly Summary Banners
      ------------------------------------------------------------------------ */
 
-  function dismissedKey(dateStr) {
-    return 'finance.dismissedSlots:' + getUserId() + ':' + dateStr;
+  function dismissedKey() {
+    return 'finance.dismissedSlots:' + getUserId();
   }
 
   function getDismissedSlots(dateStr) {
     try {
-      var raw = localStorage.getItem(dismissedKey(dateStr));
-      return raw ? JSON.parse(raw) : [];
+      var raw = localStorage.getItem(dismissedKey());
+      var parsed = raw ? JSON.parse(raw) : null;
+      if (!parsed || parsed.date !== dateStr || !Array.isArray(parsed.slots)) return [];
+      return parsed.slots;
     } catch (e) {
       return [];
     }
@@ -212,7 +217,7 @@
     var list = getDismissedSlots(dateStr);
     if (list.indexOf(slotNumber) === -1) list.push(slotNumber);
     try {
-      localStorage.setItem(dismissedKey(dateStr), JSON.stringify(list));
+      localStorage.setItem(dismissedKey(), JSON.stringify({ date: dateStr, slots: list }));
     } catch (e) {}
     notifyBannerChange();
   }

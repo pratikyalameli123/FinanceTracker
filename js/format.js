@@ -79,7 +79,7 @@
     var s = String(input).trim();
     if (!s) return null;
 
-    s = s.replace(/\u20B9/g, '').replace(/,/g, '').replace(/\s+/g, '');
+    s = s.replace(/\u20B9/g, '').replace(/^(?:rs\.?|inr)\s*/i, '').replace(/,/g, '').replace(/\s+/g, '');
     s = s.replace(/^\u2212/, '-');
 
     var neg = false;
@@ -104,6 +104,8 @@
     if (!Number.isFinite(whole) || !Number.isFinite(frac)) return null;
     var total = whole * 100 + frac;
     if (!Number.isSafeInteger(total)) return null;
+    // Cap at ₹100 crore (100,000,000,000 paise) to catch pasted phone/UTR numbers.
+    if (total > 100000000000) return null;
 
     if (total === 0 && !opts.allowZero) return null;
     return neg ? -total : total;
@@ -198,12 +200,13 @@
     var d = parseDateStr(dateStr);
     if (!d) return String(dateStr || '');
     var shortPart = d.getUTCDate() + ' ' + MONTHS_SHORT[d.getUTCMonth()];
-    if (todayStr) {
+    var todayObj = todayStr ? parseDateStr(todayStr) : null;
+    if (todayObj) {
       if (dateStr === todayStr) return 'Today, ' + shortPart;
-      var t = parseDateStr(todayStr);
-      if (t) {
-        var diffDays = Math.round((t.getTime() - d.getTime()) / 86400000);
-        if (diffDays === 1) return 'Yesterday, ' + shortPart;
+      var diffDays = Math.round((todayObj.getTime() - d.getTime()) / 86400000);
+      if (diffDays === 1) return 'Yesterday, ' + shortPart;
+      if (d.getUTCFullYear() !== todayObj.getUTCFullYear()) {
+        return WEEKDAYS_SHORT[d.getUTCDay()] + ', ' + shortPart + ' ' + d.getUTCFullYear();
       }
     }
     return WEEKDAYS_SHORT[d.getUTCDay()] + ', ' + shortPart;

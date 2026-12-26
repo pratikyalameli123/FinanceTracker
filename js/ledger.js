@@ -379,8 +379,8 @@
 
   function csvEscapeText(val) {
     var s = String(val === null || val === undefined ? '' : val);
-    // Neutralize spreadsheet formula injection on text cells.
-    if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
+    // Neutralize spreadsheet formula injection even after leading whitespace.
+    if (/^\s*[=+\-@\t\r]/.test(s)) s = "'" + s;
     if (/[",\n\r]/.test(s)) {
       return '"' + s.replace(/"/g, '""') + '"';
     }

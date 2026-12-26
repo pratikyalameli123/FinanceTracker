@@ -3,7 +3,7 @@
    App-shell cache only. Never intercepts Supabase or non-GET requests.
    ========================================================================== */
 const CACHE_PREFIX = 'paisawise-app-shell-';
-const CACHE_NAME = CACHE_PREFIX + 'v5';
+const CACHE_NAME = CACHE_PREFIX + 'v7';
 
 const APP_SHELL = [
   './',

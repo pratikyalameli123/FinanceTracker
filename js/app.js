@@ -306,8 +306,9 @@
     }
 
     var container = el('today-tx-container');
+    var allActive = L.getActiveTransactions(S).slice().sort(L.sortTransactionsDesc);
 
-    if (summary.transactions.length === 0) {
+    if (allActive.length === 0) {
       if (accounts.length === 0) {
         container.innerHTML = '<div class="card empty-state-card">'
           + '<p class="title-md">Set up your first account</p>'
@@ -316,7 +317,7 @@
           + '</div>';
       } else {
         container.innerHTML = '<div class="card empty-state-card">'
-          + '<p class="title-md">Nothing logged today yet</p>'
+          + '<p class="title-md">Nothing logged yet</p>'
           + '<p class="body-sm text-muted">Tap Add transaction (or press N on desktop) to record an expense, income, or transfer.</p>'
           + '<button type="button" class="btn-primary btn-sm" id="today-add-tx-cta">Add transaction</button>'
           + '</div>';
@@ -324,9 +325,42 @@
       return;
     }
 
-    container.innerHTML = '<div class="card tx-list-card">'
-      + summary.transactions.map(renderTransactionRow).join('')
-      + '</div>';
+    var RECENT_LIMIT = 50;
+    var recent = allActive.slice(0, RECENT_LIMIT);
+    var hasMore = allActive.length > RECENT_LIMIT;
+    var groups = L.groupTransactionsByDay(recent);
+
+    var html = '';
+    if (summary.transactions.length === 0) {
+      html += '<div class="card empty-state-card today-empty-inline">'
+        + '<p class="title-md">Nothing logged today yet</p>'
+        + '<p class="body-sm text-muted">Tap Add transaction (or press N on desktop) to record today\'s entries. Recent transactions are shown below.</p>'
+        + '<button type="button" class="btn-primary btn-sm" id="today-add-tx-cta">Add transaction</button>'
+        + '</div>';
+    }
+
+    html += groups.map(function (g) {
+      var headRight = g.expensePaise > 0
+        ? F.formatPaise(g.expensePaise)
+        : (g.incomePaise > 0 ? '+' + F.formatPaise(g.incomePaise) : '');
+      return '<div class="day-group">'
+        + '<div class="day-group-head">'
+        + '<span>' + F.escapeHtml(F.formatShortDayHeading(g.date, todayStr)) + '</span>'
+        + (headRight ? '<span class="tabular-nums">' + F.escapeHtml(headRight) + '</span>' : '')
+        + '</div>'
+        + '<div class="card tx-list-card">'
+        + g.transactions.map(renderTransactionRow).join('')
+        + '</div>'
+        + '</div>';
+    }).join('');
+
+    if (hasMore) {
+      html += '<div class="today-more-wrap">'
+        + '<button type="button" class="btn-outline btn-sm" id="today-view-all-month">View all in Month</button>'
+        + '</div>';
+    }
+
+    container.innerHTML = html;
   }
 
   /* ------------------------------------------------------------------------
@@ -876,6 +910,10 @@
       }
       if (e.target.closest('#today-add-tx-cta')) {
         Forms.openTxDrawer();
+        return;
+      }
+      if (e.target.closest('#today-view-all-month')) {
+        navigate('month');
       }
     });
 
@@ -1012,41 +1050,207 @@
         }
         var nowIso = new Date().toISOString();
         var entries = [];
-        for (var i = 0; i < S.SYNC_TABLES.length; i++) {
-          var table = S.SYNC_TABLES[i];
-          var rows = parsed.data[table];
-          if (!Array.isArray(rows)) continue;
-          for (var j = 0; j < rows.length; j++) {
-            var row = rows[j];
-            if (!row || typeof row !== 'object' || !row.id) continue;
-            var recId = row.id;
-            if (table === 'finance_settings') {
-              var curSet = Notif ? Notif.getSettingsRow() : null;
-              if (curSet && curSet.id) recId = curSet.id;
-            } else if (table === 'finance_reminders' && row.slot_number) {
-              var curRem = S.getRows('finance_reminders').find(function (r) { return r.slot_number === row.slot_number; });
-              if (curRem && curRem.id) recId = curRem.id;
-            } else if (table === 'finance_budgets' && row.tag_id && row.month) {
-              var curB = L.findBudgetRow(S, row.tag_id, row.month);
-              if (curB && curB.id) recId = curB.id;
-            } else if (table === 'finance_transaction_tags' && row.transaction_id && row.tag_id) {
-              var curL = L.getTxTagLinksAll(S, row.transaction_id).find(function (l) { return l.tag_id === row.tag_id; });
-              if (curL && curL.id) recId = curL.id;
-            }
-            var rec = Object.assign({}, row, {
-              id: recId,
+        var skipped = 0;
+
+        var accountIdMap = {};
+        var tagIdMap = {};
+        var seenAcctNames = {};
+        var seenTagNames = {};
+        var knownAccountIds = new Set(S.getRows('finance_accounts').map(function (a) { return a.id; }));
+        var knownTagIds = new Set(S.getRows('finance_tags').map(function (t) { return t.id; }));
+        var knownTxIds = new Set(S.getRows('finance_transactions').map(function (x) { return x.id; }));
+        var timeRe = /^([01][0-9]|2[0-3]):[0-5][0-9]$/;
+        var dateRe = /^\d{4}-\d{2}-\d{2}$/;
+        var monthRe = /^\d{4}-(0[1-9]|1[0-2])$/;
+
+        // 1. Accounts (dedupe by active name to avoid 23505 conflicts)
+        var rawAccts = Array.isArray(parsed.data.finance_accounts) ? parsed.data.finance_accounts : [];
+        rawAccts.forEach(function (row) {
+          if (!row || typeof row !== 'object' || !row.id) { skipped++; return; }
+          var cleanName = String(row.name || '').trim();
+          if (!cleanName) { skipped++; return; }
+          var acctKey = cleanName.toLowerCase();
+          var byName = !row.deleted_at ? (seenAcctNames[acctKey] || L.findAccountByName(S, cleanName)) : null;
+          var targetId = byName ? (typeof byName === 'string' ? byName : byName.id) : row.id;
+          accountIdMap[row.id] = targetId;
+          knownAccountIds.add(targetId);
+          if (!row.deleted_at && !seenAcctNames[acctKey]) seenAcctNames[acctKey] = targetId;
+          if (!byName) {
+            entries.push({
+              table: 'finance_accounts',
+              record: Object.assign({}, row, {
+                id: targetId,
+                user_id: userId,
+                name: cleanName.slice(0, 80),
+                kind: (['bank', 'cash', 'credit', 'upi', 'wallet', 'other'].indexOf(row.kind) !== -1) ? row.kind : 'upi',
+                opening_balance_paise: Math.round(Number(row.opening_balance_paise) || 0),
+                updated_at: nowIso,
+                deleted_at: row.deleted_at || null
+              })
+            });
+          }
+        });
+
+        // 2. Tags (dedupe by active name)
+        var rawTags = Array.isArray(parsed.data.finance_tags) ? parsed.data.finance_tags : [];
+        rawTags.forEach(function (row) {
+          if (!row || typeof row !== 'object' || !row.id) { skipped++; return; }
+          var cleanName = String(row.name || '').trim();
+          if (!cleanName) { skipped++; return; }
+          var tagKey = cleanName.toLowerCase();
+          var byName = !row.deleted_at ? (seenTagNames[tagKey] || L.findTagByName(S, cleanName)) : null;
+          var targetId = byName ? (typeof byName === 'string' ? byName : byName.id) : row.id;
+          tagIdMap[row.id] = targetId;
+          knownTagIds.add(targetId);
+          if (!row.deleted_at && !seenTagNames[tagKey]) seenTagNames[tagKey] = targetId;
+          if (!byName) {
+            entries.push({
+              table: 'finance_tags',
+              record: Object.assign({}, row, {
+                id: targetId,
+                user_id: userId,
+                name: cleanName.slice(0, 60),
+                updated_at: nowIso,
+                deleted_at: row.deleted_at || null
+              })
+            });
+          }
+        });
+
+        // 3. Transactions (validate constraints & remapped FK IDs)
+        var rawTxs = Array.isArray(parsed.data.finance_transactions) ? parsed.data.finance_transactions : [];
+        rawTxs.forEach(function (row) {
+          if (!row || typeof row !== 'object' || !row.id) { skipped++; return; }
+          var txType = row.type;
+          var amt = Math.round(Number(row.amount_paise) || 0);
+          var acctId = accountIdMap[row.account_id] || row.account_id;
+          var toAcctId = row.to_account_id ? (accountIdMap[row.to_account_id] || row.to_account_id) : null;
+          if (['expense', 'income', 'transfer'].indexOf(txType) === -1 || amt <= 0 || !knownAccountIds.has(acctId)) {
+            skipped++; return;
+          }
+          if (txType === 'transfer' && (!toAcctId || toAcctId === acctId || !knownAccountIds.has(toAcctId))) {
+            skipped++; return;
+          }
+          if (txType !== 'transfer') toAcctId = null;
+          var mode = (row.payment_mode === 'cash' || row.payment_mode === 'card') ? row.payment_mode : 'upi';
+          var occurredOn = dateRe.test(String(row.occurred_on || '')) ? row.occurred_on : F.istNowParts().date;
+          knownTxIds.add(row.id);
+          entries.push({
+            table: 'finance_transactions',
+            record: Object.assign({}, row, {
+              id: row.id,
               user_id: userId,
+              type: txType,
+              amount_paise: amt,
+              description: String(row.description || '').slice(0, 200),
+              account_id: acctId,
+              to_account_id: toAcctId,
+              payment_mode: mode,
+              occurred_on: occurredOn,
+              occurred_at: row.occurred_at || F.istDateTimeToIso(occurredOn, '12:00'),
               updated_at: nowIso,
               deleted_at: row.deleted_at || null
-            });
-            entries.push({ table: table, record: rec });
+            })
+          });
+        });
+
+        // 4. Transaction tags
+        var rawLinks = Array.isArray(parsed.data.finance_transaction_tags) ? parsed.data.finance_transaction_tags : [];
+        rawLinks.forEach(function (row) {
+          if (!row || typeof row !== 'object' || !row.id || !row.transaction_id || !row.tag_id) { skipped++; return; }
+          var mappedTag = tagIdMap[row.tag_id] || row.tag_id;
+          if (!knownTxIds.has(row.transaction_id) || !knownTagIds.has(mappedTag)) { skipped++; return; }
+          var curL = L.getTxTagLinksAll(S, row.transaction_id).find(function (l) { return l.tag_id === mappedTag; });
+          entries.push({
+            table: 'finance_transaction_tags',
+            record: Object.assign({}, row, {
+              id: curL ? curL.id : row.id,
+              user_id: userId,
+              tag_id: mappedTag,
+              position: Math.max(0, Math.round(Number(row.position) || 0)),
+              updated_at: nowIso,
+              deleted_at: row.deleted_at || null
+            })
+          });
+        });
+
+        // 5. Budgets
+        var rawBudgets = Array.isArray(parsed.data.finance_budgets) ? parsed.data.finance_budgets : [];
+        rawBudgets.forEach(function (row) {
+          if (!row || typeof row !== 'object' || !row.id || !row.tag_id || !monthRe.test(String(row.month || ''))) {
+            skipped++; return;
           }
-        }
+          var mappedTag = tagIdMap[row.tag_id] || row.tag_id;
+          var lim = Math.round(Number(row.limit_paise) || 0);
+          if (!knownTagIds.has(mappedTag) || lim <= 0) { skipped++; return; }
+          var curB = L.findBudgetRow(S, mappedTag, row.month);
+          entries.push({
+            table: 'finance_budgets',
+            record: Object.assign({}, row, {
+              id: curB ? curB.id : row.id,
+              user_id: userId,
+              tag_id: mappedTag,
+              limit_paise: lim,
+              updated_at: nowIso,
+              deleted_at: row.deleted_at || null
+            })
+          });
+        });
+
+        // 6. Reminders
+        var rawRems = Array.isArray(parsed.data.finance_reminders) ? parsed.data.finance_reminders : [];
+        rawRems.forEach(function (row) {
+          var slot = Math.round(Number(row && row.slot_number) || 0);
+          if (!row || !row.id || slot < 1 || slot > 5 || !timeRe.test(String(row.time_ist || ''))) {
+            skipped++; return;
+          }
+          var curRem = S.getRows('finance_reminders').find(function (r) { return r.slot_number === slot; });
+          entries.push({
+            table: 'finance_reminders',
+            record: Object.assign({}, row, {
+              id: curRem ? curRem.id : row.id,
+              user_id: userId,
+              slot_number: slot,
+              label: String(row.label || '').slice(0, 60),
+              enabled: Boolean(row.enabled),
+              updated_at: nowIso,
+              deleted_at: row.deleted_at || null
+            })
+          });
+        });
+
+        // 7. Settings
+        var rawSets = Array.isArray(parsed.data.finance_settings) ? parsed.data.finance_settings : [];
+        rawSets.forEach(function (row) {
+          if (!row || !row.id) { skipped++; return; }
+          var curSet = Notif ? Notif.getSettingsRow() : null;
+          var sumTime = timeRe.test(String(row.monthly_summary_time || '')) ? row.monthly_summary_time : '09:00';
+          var dismissedM = row.last_dismissed_summary_month && monthRe.test(String(row.last_dismissed_summary_month))
+            ? row.last_dismissed_summary_month : null;
+          entries.push({
+            table: 'finance_settings',
+            record: Object.assign({}, row, {
+              id: curSet ? curSet.id : row.id,
+              user_id: userId,
+              reminders_enabled: Boolean(row.reminders_enabled),
+              monthly_summary_enabled: Boolean(row.monthly_summary_enabled),
+              monthly_summary_time: sumTime,
+              timezone: 'Asia/Kolkata',
+              last_dismissed_summary_month: dismissedM,
+              updated_at: nowIso,
+              deleted_at: row.deleted_at || null
+            })
+          });
+        });
+
         if (entries.length === 0) {
-          showToast('No records found in backup');
+          showToast(skipped > 0 ? 'No valid records found in backup' : 'No records found in backup');
           return;
         }
-        var ok = global.confirm('Restore ' + entries.length + ' record' + (entries.length === 1 ? '' : 's') + ' from this backup and sync to your account?');
+        var msg = 'Restore ' + entries.length + ' record' + (entries.length === 1 ? '' : 's')
+          + (skipped > 0 ? ' (' + skipped + ' invalid/duplicate skipped)' : '')
+          + ' and sync to your account?';
+        var ok = global.confirm(msg);
         if (!ok) return;
         S.putManyLocalAndQueue(entries).then(function () {
           showToast('Restored ' + entries.length + ' records');
@@ -1144,10 +1348,16 @@
     el('reminders-slots-list').addEventListener('change', function (e) {
       if (!Notif) return;
       var timeInput = e.target.closest('[data-reminder-time]');
-      if (timeInput && /^\d{2}:\d{2}$/.test(timeInput.value)) {
+      if (timeInput) {
         var slotNum = parseInt(timeInput.getAttribute('data-reminder-time'), 10);
-        Notif.updateReminderSlot(slotNum, { time_ist: timeInput.value });
-        showToast('Reminder updated to ' + F.formatTime12(timeInput.value) + ' IST');
+        if (/^\d{2}:\d{2}$/.test(timeInput.value)) {
+          Notif.updateReminderSlot(slotNum, { time_ist: timeInput.value });
+          showToast('Reminder updated to ' + F.formatTime12(timeInput.value) + ' IST');
+        } else {
+          var savedSlot = Notif.getReminderRows().find(function (r) { return r.slot_number === slotNum; });
+          if (savedSlot) timeInput.value = savedSlot.time_ist;
+          showToast('Pick a valid time');
+        }
         return;
       }
       var toggle = e.target.closest('[data-reminder-enabled]');
@@ -1161,9 +1371,15 @@
       Notif.updateSettings({ monthly_summary_enabled: this.checked });
     });
     el('monthly-summary-time').addEventListener('change', function () {
-      if (!Notif || !/^\d{2}:\d{2}$/.test(this.value)) return;
-      Notif.updateSettings({ monthly_summary_time: this.value });
-      showToast('Monthly summary time updated');
+      if (!Notif) return;
+      if (/^\d{2}:\d{2}$/.test(this.value)) {
+        Notif.updateSettings({ monthly_summary_time: this.value });
+        showToast('Monthly summary time updated');
+      } else {
+        var curSet = Notif.getSettingsRow();
+        this.value = (curSet && curSet.monthly_summary_time) || '09:00';
+        showToast('Pick a valid time');
+      }
     });
 
     // Sign out
@@ -1256,8 +1472,19 @@
 
       var session = Sync.getSession();
       showAuthView(Boolean(session));
+      var lastRenderedDate = F.istNowParts().date;
       if (Notif) {
-        Notif.start({ onBannerChange: renderInAppBanner });
+        Notif.start({
+          onBannerChange: function (banner) {
+            renderInAppBanner(banner);
+            // Auto-refresh Today view if tab stays open across IST midnight.
+            var curDate = F.istNowParts().date;
+            if (curDate !== lastRenderedDate) {
+              lastRenderedDate = curDate;
+              renderActivePage();
+            }
+          }
+        });
       }
       return Sync.init().then(function (res) {
         if (session && res && res.ok && Notif) {
