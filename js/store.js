@@ -183,6 +183,10 @@
     return outboxMap.size;
   }
 
+  function getOutboxItem(key) {
+    return outboxMap.get(key) || null;
+  }
+
   function getOutboxSorted() {
     var items = Array.from(outboxMap.values());
     items.sort(function (a, b) {
@@ -347,6 +351,48 @@
     });
   }
 
+  function removeOutboxAndReplace(key, table, localId, serverRow) {
+    var hasTable = Boolean(table && cache[table]);
+    var stores = hasTable ? ['outbox', table] : ['outbox'];
+
+    return new Promise(function (resolve, reject) {
+      var tx = db.transaction(stores, 'readwrite');
+      tx.objectStore('outbox').delete(key);
+      if (hasTable) {
+        if (serverRow && serverRow.id) {
+          if (serverRow.id !== localId) tx.objectStore(table).delete(localId);
+          tx.objectStore(table).put(serverRow);
+        } else if (localId) {
+          tx.objectStore(table).delete(localId);
+        }
+      }
+      tx.oncomplete = function () {
+        outboxMap.delete(key);
+        if (hasTable) {
+          if (serverRow && serverRow.id) {
+            if (serverRow.id !== localId) {
+              cache[table].delete(localId);
+            }
+            cache[table].set(serverRow.id, serverRow);
+            if (table === 'finance_transaction_tags') indexTxTagLink(serverRow);
+          } else if (localId) {
+            var oldRow = cache[table].get(localId);
+            cache[table].delete(localId);
+            if (table === 'finance_transaction_tags' && oldRow && oldRow.transaction_id) {
+              var oldSet = txTagLinksByTx.get(oldRow.transaction_id);
+              if (oldSet) oldSet.delete(localId);
+            }
+          }
+        }
+        emitChange('outbox_discard');
+        resolve();
+      };
+      tx.onerror = function () {
+        reject(tx.error || new Error('Failed to discard pending change.'));
+      };
+    });
+  }
+
   function clearUserData() {
     var allStores = SYNC_TABLES.concat(['outbox', 'meta']);
     return new Promise(function (resolve, reject) {
@@ -377,6 +423,7 @@
     getTxTagLinks: getTxTagLinks,
     isPending: isPending,
     getPendingCount: getPendingCount,
+    getOutboxItem: getOutboxItem,
     getOutboxSorted: getOutboxSorted,
     getMeta: getMeta,
     setMeta: setMeta,
@@ -384,6 +431,7 @@
     putManyLocalAndQueue: putManyLocalAndQueue,
     applyRemoteRows: applyRemoteRows,
     acknowledgeOutboxItem: acknowledgeOutboxItem,
+    removeOutboxAndReplace: removeOutboxAndReplace,
     clearUserData: clearUserData
   };
 })(window);

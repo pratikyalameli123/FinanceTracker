@@ -12,15 +12,27 @@
 
   var hooks = {
     onToast: function () {},
-    onNavigate: function () {}
+    onNavigate: function () {},
+    getRecurringBills: function () { return []; },
+    saveRecurringBills: function () { return Promise.resolve(); },
+    advanceRecurringBill: function () { return Promise.resolve(null); },
+    getBudgetRollover: function () { return { enabledByTag: {} }; },
+    setBudgetRolloverTag: function () { return Promise.resolve(); }
   };
+
+  var LAST_ENTRY_KEY = 'finance.lastEntry';
 
   // Drawer state
   var editingTxId = null;
+  var pendingBillId = null;
   var txType = 'expense';
   var paymentMode = 'upi';
   var selectedTagIds = [];
   var showInlineTag = false;
+  var descSuggestions = [];
+  var descActiveIdx = -1;
+  var userTouchedDefaults = false;
+  var isFreshDrawerEntry = false;
 
   // Account modal state
   var editingAccountId = null;
@@ -34,6 +46,13 @@
   var editingBudgetId = null;
   var budgetModalMonth = '';
   var budgetDeleteArmed = false;
+
+  // Recurring bill modal state
+  var editingBillId = null;
+  var billType = 'expense';
+  var billMode = 'upi';
+  var billTagIds = [];
+  var billDeleteArmed = false;
 
   // Restore keyboard focus to trigger when closing drawer/modal
   var lastTriggerEl = null;
@@ -58,7 +77,8 @@
     var txOpen = !el('tx-drawer').hidden;
     var modalOpen = !el('account-modal-backdrop').hidden
       || !el('tag-modal-backdrop').hidden
-      || !el('budget-modal-backdrop').hidden;
+      || !el('budget-modal-backdrop').hidden
+      || !el('bill-modal-backdrop').hidden;
     document.body.classList.toggle('has-tx-drawer', txOpen);
     document.body.classList.toggle('has-modal-open', modalOpen || (txOpen && window.innerWidth < 1440));
   }
@@ -72,15 +92,87 @@
      Transaction Drawer
      ------------------------------------------------------------------------ */
 
+  function readLastEntryPrefs() {
+    try {
+      var raw = localStorage.getItem(LAST_ENTRY_KEY);
+      var parsed = raw ? JSON.parse(raw) : null;
+      return (parsed && typeof parsed === 'object') ? parsed : {};
+    } catch (e) {
+      return {};
+    }
+  }
+
+  function saveLastEntryPref(type, accountId, toAccountId, mode) {
+    var all = readLastEntryPrefs();
+    all[type] = {
+      accountId: accountId || '',
+      toAccountId: toAccountId || '',
+      paymentMode: mode || 'upi'
+    };
+    try { localStorage.setItem(LAST_ENTRY_KEY, JSON.stringify(all)); } catch (e) {}
+  }
+
+  function parseTxAmountPaise() {
+    var evalRes = F.evalAmountExpression(el('tx-amount').value);
+    return evalRes && evalRes.paise ? evalRes : null;
+  }
+
+  function syncDateQuickPicks() {
+    var val = el('tx-date').value;
+    var nowStr = F.istNowParts().date;
+    var ydayStr = F.addDays(nowStr, -1);
+    var btns = document.querySelectorAll('[data-date-pick]');
+    for (var i = 0; i < btns.length; i++) {
+      var pick = btns[i].getAttribute('data-date-pick');
+      btns[i].classList.toggle('is-active', pick === 'today' ? val === nowStr : val === ydayStr);
+    }
+  }
+
+  function updateDuplicateWarning() {
+    var warn = el('tx-duplicate-warning');
+    if (!warn) return;
+    if (editingTxId) {
+      warn.hidden = true;
+      warn.textContent = '';
+      return;
+    }
+    var amtRes = parseTxAmountPaise();
+    var accountId = el('tx-account').value;
+    var dateStr = el('tx-date').value;
+    if (!amtRes || !amtRes.paise || !accountId || !dateStr) {
+      warn.hidden = true;
+      warn.textContent = '';
+      return;
+    }
+    var dups = L.findDuplicateCandidates(S, {
+      type: txType,
+      amountPaise: amtRes.paise,
+      date: dateStr,
+      accountId: accountId
+    });
+    if (dups.length === 0) {
+      warn.hidden = true;
+      warn.textContent = '';
+      return;
+    }
+    var sample = dups[0];
+    var label = sample.description || (sample.occurred_at ? F.formatTime12(sample.occurred_at) : 'Entry');
+    warn.hidden = false;
+    warn.textContent = 'Possible duplicate: "' + label + '" with this exact amount is already logged on ' + dateStr + '.';
+  }
+
   function updateBalancePreview() {
     var preview = el('tx-balance-preview');
     if (!preview) return;
 
     var fromId = el('tx-account').value;
     var toId = el('tx-to-account').value;
-    var amountPaise = F.parseRupeesToPaise(el('tx-amount').value);
+    var evalRes = parseTxAmountPaise();
+    var amountPaise = evalRes ? evalRes.paise : null;
 
-    if (!fromId || !amountPaise || amountPaise <= 0) {
+    updateDuplicateWarning();
+
+    if (!amountPaise || amountPaise <= 0) {
       preview.hidden = true;
       preview.textContent = '';
       preview.classList.remove('is-negative');
@@ -88,7 +180,6 @@
     }
 
     var balances = L.computeAllAccountBalances(S);
-    // When editing, undo the existing transaction's old effect first so we don't double-count.
     var existing = editingTxId ? S.getById('finance_transactions', editingTxId) : null;
     if (existing && !existing.deleted_at) {
       var oldAmt = Number(existing.amount_paise) || 0;
@@ -105,31 +196,34 @@
     }
 
     var parts = [];
-    if (amountPaise >= 100000) {
-      // Show Indian-grouped amount for >= ₹1,000 to catch accidental extra zeroes.
+    if (evalRes.isExpression) {
+      parts.push('= ' + F.formatPaise(amountPaise));
+    } else if (!F.isPrivacyMode() && amountPaise >= 100000) {
       parts.push(F.formatPaise(amountPaise));
     }
 
     var isNeg = false;
-    var fromAcct = S.getById('finance_accounts', fromId);
-    var fromName = fromAcct ? fromAcct.name : 'Account';
-    var fromBase = balances.has(fromId) ? balances.get(fromId) : 0;
+    if (fromId) {
+      var fromAcct = S.getById('finance_accounts', fromId);
+      var fromName = fromAcct ? fromAcct.name : 'Account';
+      var fromBase = balances.has(fromId) ? balances.get(fromId) : 0;
 
-    if (txType === 'expense') {
-      var afterExp = fromBase - amountPaise;
-      isNeg = afterExp < 0;
-      parts.push('After this: ' + fromName + ' ' + F.formatPaise(afterExp));
-    } else if (txType === 'income') {
-      var afterInc = fromBase + amountPaise;
-      parts.push('After this: ' + fromName + ' ' + F.formatPaise(afterInc));
-    } else if (txType === 'transfer' && toId && toId !== fromId) {
-      var toAcct = S.getById('finance_accounts', toId);
-      var toName = toAcct ? toAcct.name : 'To account';
-      var toBase = balances.has(toId) ? balances.get(toId) : 0;
-      var afterFrom = fromBase - amountPaise;
-      var afterTo = toBase + amountPaise;
-      isNeg = afterFrom < 0;
-      parts.push(fromName + ': ' + F.formatPaise(afterFrom) + ' \u00B7 ' + toName + ': ' + F.formatPaise(afterTo));
+      if (txType === 'expense') {
+        var afterExp = fromBase - amountPaise;
+        isNeg = afterExp < 0;
+        parts.push('After this: ' + fromName + ' ' + F.formatDisplay(afterExp));
+      } else if (txType === 'income') {
+        var afterInc = fromBase + amountPaise;
+        parts.push('After this: ' + fromName + ' ' + F.formatDisplay(afterInc));
+      } else if (txType === 'transfer' && toId && toId !== fromId) {
+        var toAcct = S.getById('finance_accounts', toId);
+        var toName = toAcct ? toAcct.name : 'To account';
+        var toBase = balances.has(toId) ? balances.get(toId) : 0;
+        var afterFrom = fromBase - amountPaise;
+        var afterTo = toBase + amountPaise;
+        isNeg = afterFrom < 0;
+        parts.push(fromName + ': ' + F.formatDisplay(afterFrom) + ' \u00B7 ' + toName + ': ' + F.formatDisplay(afterTo));
+      }
     }
 
     if (parts.length === 0) {
@@ -216,7 +310,7 @@
     var optionsHtml = accounts.map(function (a) {
       var bal = balanceMap.has(a.id) ? balanceMap.get(a.id) : 0;
       return '<option value="' + F.escapeHtml(a.id) + '">'
-        + F.escapeHtml(a.name) + ' (' + F.escapeHtml(F.formatPaise(bal)) + ')'
+        + F.escapeHtml(a.name) + ' (' + F.escapeHtml(F.formatDisplay(bal)) + ')'
         + '</option>';
     }).join('');
 
@@ -319,18 +413,97 @@
     hooks.onToast('Ready to save copy for today');
   }
 
+  function hideDescSuggestions() {
+    var box = el('tx-desc-suggestions');
+    if (box) {
+      box.hidden = true;
+      box.innerHTML = '';
+    }
+    descSuggestions = [];
+    descActiveIdx = -1;
+  }
+
+  function renderDescSuggestions() {
+    var box = el('tx-desc-suggestions');
+    var input = el('tx-desc');
+    if (!box || !input) return;
+    var items = L.getDescriptionSuggestions(S, txType, input.value, 6);
+    descSuggestions = items;
+    descActiveIdx = -1;
+    if (items.length === 0) {
+      box.hidden = true;
+      box.innerHTML = '';
+      return;
+    }
+    box.innerHTML = items.map(function (item, idx) {
+      var metaParts = [];
+      if (item.accountName) metaParts.push(item.accountName);
+      if (txType !== 'transfer') metaParts.push(F.paymentModeLabel(item.paymentMode));
+      if (txType !== 'transfer' && item.tagNames.length > 0) metaParts.push(item.tagNames.join(', '));
+      return '<button type="button" class="desc-suggest-item" role="option" data-suggest-idx="' + idx + '">'
+        + '<span class="desc-suggest-title">' + F.escapeHtml(item.description) + '</span>'
+        + (metaParts.length > 0 ? '<span class="desc-suggest-meta">' + F.escapeHtml(metaParts.join(' \u00B7 ')) + '</span>' : '')
+        + '</button>';
+    }).join('');
+    box.hidden = false;
+  }
+
+  function applyDescSuggestion(idx) {
+    var item = descSuggestions[idx];
+    if (!item) return;
+    el('tx-desc').value = item.description;
+    if (item.accountId) {
+      var fromSel = el('tx-account');
+      if (Array.from(fromSel.options).some(function (o) { return o.value === item.accountId; })) {
+        fromSel.value = item.accountId;
+      }
+    }
+    if (txType === 'transfer' && item.toAccountId && item.toAccountId !== el('tx-account').value) {
+      var toSel = el('tx-to-account');
+      if (Array.from(toSel.options).some(function (o) { return o.value === item.toAccountId; })) {
+        toSel.value = item.toAccountId;
+      }
+    }
+    if (txType !== 'transfer') {
+      setPaymentMode(item.paymentMode);
+      selectedTagIds = item.tagIds.slice();
+      renderTagSelector();
+    }
+    updateBalancePreview();
+    hideDescSuggestions();
+  }
+
+  function highlightDescSuggestion() {
+    var box = el('tx-desc-suggestions');
+    if (!box || box.hidden) return;
+    var btns = box.querySelectorAll('.desc-suggest-item');
+    for (var i = 0; i < btns.length; i++) {
+      btns[i].classList.toggle('is-active', i === descActiveIdx);
+    }
+  }
+
   function openTxDrawer(opts) {
     opts = opts || {};
     var txId = opts.txId || null;
     editingTxId = txId;
+    pendingBillId = opts.billId || null;
     showInlineTag = false;
+    hideDescSuggestions();
     showError('tx-form-error', '');
     resetDeleteConfirm();
 
+    var billBanner = el('tx-bill-banner');
+    if (billBanner) billBanner.hidden = !pendingBillId;
+
     var now = F.istNowParts();
     var tx = txId ? S.getById('finance_transactions', txId) : null;
+    var cloneTx = (!tx && opts.repeatFromTxId) ? S.getById('finance_transactions', opts.repeatFromTxId) : null;
 
     if (tx) {
+      isFreshDrawerEntry = false;
+      userTouchedDefaults = true;
+      pendingBillId = null;
+      if (billBanner) billBanner.hidden = true;
       el('tx-drawer-title').textContent = 'Edit transaction';
       el('tx-save-btn').textContent = 'Save changes';
       el('tx-delete-row').hidden = false;
@@ -342,19 +515,52 @@
       el('tx-time').value = tx.occurred_at ? F.toIstTime(tx.occurred_at) : now.time;
       selectedTagIds = L.getTransactionTags(S, tx.id).map(function (t) { return t.tagId; });
       populateAccountSelects(tx.account_id, tx.to_account_id);
-    } else {
-      el('tx-drawer-title').textContent = 'Add transaction';
+    } else if (cloneTx) {
+      isFreshDrawerEntry = false;
+      userTouchedDefaults = true;
+      el('tx-drawer-title').textContent = 'Repeat transaction';
       el('tx-save-btn').textContent = 'Save transaction';
       el('tx-delete-row').hidden = true;
-      setTxType(opts.type || 'expense');
-      setPaymentMode(opts.paymentMode || 'upi');
-      el('tx-amount').value = '';
-      el('tx-desc').value = '';
+      setTxType(cloneTx.type);
+      setPaymentMode(cloneTx.payment_mode || 'upi');
+      el('tx-amount').value = F.paiseToInputString(cloneTx.amount_paise);
+      el('tx-desc').value = cloneTx.description || '';
+      el('tx-date').value = now.date;
+      el('tx-time').value = now.time;
+      var cTagSet = {};
+      L.getActiveTags(S).forEach(function (t) { cTagSet[t.id] = true; });
+      selectedTagIds = L.getTransactionTags(S, cloneTx.id)
+        .map(function (t) { return t.tagId; })
+        .filter(function (id) { return cTagSet[id]; });
+      populateAccountSelects(cloneTx.account_id, cloneTx.to_account_id);
+    } else {
+      isFreshDrawerEntry = !pendingBillId;
+      userTouchedDefaults = Boolean(pendingBillId || opts.accountId || opts.paymentMode);
+      var initType = opts.type || 'expense';
+      var lastPrefs = readLastEntryPrefs();
+      var typePref = isFreshDrawerEntry ? (lastPrefs[initType] || null) : null;
+      var activeAcctIds = new Set(L.getActiveAccounts(S).map(function (a) { return a.id; }));
+      var defFrom = opts.accountId || (typePref && activeAcctIds.has(typePref.accountId) ? typePref.accountId : null);
+      var defTo = (typePref && activeAcctIds.has(typePref.toAccountId) && typePref.toAccountId !== defFrom) ? typePref.toAccountId : null;
+      var defMode = opts.paymentMode || (typePref ? typePref.paymentMode : 'upi');
+
+      el('tx-drawer-title').textContent = pendingBillId ? 'Log recurring bill' : 'Add transaction';
+      el('tx-save-btn').textContent = pendingBillId ? 'Save & mark due done' : 'Save transaction';
+      el('tx-delete-row').hidden = true;
+      setTxType(initType);
+      setPaymentMode(defMode);
+      el('tx-amount').value = opts.amountPaise ? F.paiseToInputString(opts.amountPaise) : '';
+      el('tx-desc').value = opts.description || '';
       el('tx-date').value = opts.date || now.date;
       el('tx-time').value = now.time;
-      selectedTagIds = [];
-      populateAccountSelects(null, null);
+      var activeTagSet = {};
+      L.getActiveTags(S).forEach(function (t) { activeTagSet[t.id] = true; });
+      selectedTagIds = Array.isArray(opts.tagIds)
+        ? opts.tagIds.filter(function (id) { return activeTagSet[id]; })
+        : [];
+      populateAccountSelects(defFrom, defTo);
     }
+    syncDateQuickPicks();
 
     if (!el('tx-drawer').hidden) {
       // Already open (e.g. clicking another tx row on desktop).
@@ -381,7 +587,11 @@
     el('tx-drawer-backdrop').hidden = true;
     el('tx-drawer').hidden = true;
     editingTxId = null;
+    pendingBillId = null;
     showInlineTag = false;
+    hideDescSuggestions();
+    var billBanner = el('tx-bill-banner');
+    if (billBanner) billBanner.hidden = true;
     var inlineInput = el('tx-inline-tag-input');
     if (inlineInput) inlineInput.value = '';
     resetDeleteConfirm();
@@ -445,7 +655,8 @@
       return;
     }
 
-    var amountPaise = F.parseRupeesToPaise(el('tx-amount').value);
+    var amountEval = parseTxAmountPaise();
+    var amountPaise = amountEval ? amountEval.paise : null;
     if (!amountPaise || amountPaise <= 0) {
       showError('tx-form-error', 'Enter a valid amount greater than 0.');
       el('tx-amount').focus();
@@ -570,12 +781,17 @@
       }
     }
 
+    var linkedBillId = pendingBillId;
     var saveBtn = el('tx-save-btn');
     saveBtn.disabled = true;
     S.putManyLocalAndQueue(entries).then(function () {
       saveBtn.disabled = false;
+      saveLastEntryPref(txType, accountId, toAccountId, txType === 'transfer' ? 'upi' : paymentMode);
       closeTxDrawer();
-      hooks.onToast(existingTx ? 'Transaction updated' : 'Transaction saved');
+      if (linkedBillId) {
+        hooks.advanceRecurringBill(linkedBillId);
+      }
+      hooks.onToast(existingTx ? 'Transaction updated' : (linkedBillId ? 'Bill logged & next due updated' : 'Transaction saved'));
       Sync.schedulePush();
     }).catch(function (err) {
       saveBtn.disabled = false;
@@ -592,6 +808,7 @@
     }
 
     var nowIso = new Date().toISOString();
+    var txSnapshot = Object.assign({}, tx);
     var entries = [{
       table: 'finance_transactions',
       record: Object.assign({}, tx, {
@@ -601,8 +818,10 @@
     }];
 
     var links = L.getTxTagLinksAll(S, tx.id);
+    var activeLinksSnapshot = [];
     for (var i = 0; i < links.length; i++) {
       if (!links[i].deleted_at) {
+        activeLinksSnapshot.push(Object.assign({}, links[i]));
         entries.push({
           table: 'finance_transaction_tags',
           record: Object.assign({}, links[i], {
@@ -615,8 +834,39 @@
 
     S.putManyLocalAndQueue(entries).then(function () {
       closeTxDrawer();
-      hooks.onToast('Transaction deleted');
       Sync.schedulePush();
+      var restored = false;
+      hooks.onToast('Transaction deleted', {
+        durationMs: 5500,
+        actionLabel: 'Undo',
+        onAction: function () {
+          if (restored) return;
+          restored = true;
+          var undoIso = new Date().toISOString();
+          var undoEntries = [{
+            table: 'finance_transactions',
+            record: Object.assign({}, txSnapshot, {
+              updated_at: undoIso,
+              deleted_at: null
+            })
+          }];
+          for (var j = 0; j < activeLinksSnapshot.length; j++) {
+            undoEntries.push({
+              table: 'finance_transaction_tags',
+              record: Object.assign({}, activeLinksSnapshot[j], {
+                updated_at: undoIso,
+                deleted_at: null
+              })
+            });
+          }
+          S.putManyLocalAndQueue(undoEntries).then(function () {
+            hooks.onToast('Transaction restored');
+            Sync.schedulePush();
+          }).catch(function () {
+            hooks.onToast('Could not restore transaction');
+          });
+        }
+      });
     }).catch(function (err) {
       showError('tx-form-error', err.message || 'Could not delete transaction.');
     });
@@ -636,21 +886,142 @@
     delBtn.textContent = 'Delete';
     el('account-save-btn').disabled = false;
 
+    var recSection = el('account-reconcile-section');
+    var recPanel = el('account-reconcile-panel');
+    var recPreview = el('account-adjust-preview');
+    if (recPanel) recPanel.hidden = true;
+    if (recPreview) { recPreview.hidden = true; recPreview.textContent = ''; }
+    if (el('account-actual-balance')) el('account-actual-balance').value = '';
+    if (el('account-adjust-note')) el('account-adjust-note').value = '';
+
+    var acctDelHint = el('account-delete-hint');
     if (acct) {
       el('account-modal-title').textContent = 'Edit account';
       el('account-name').value = acct.name || '';
+      el('account-kind').value = acct.kind || 'bank';
       el('account-opening').value = F.paiseToInputString(acct.opening_balance_paise);
       delBtn.hidden = false;
+      if (acctDelHint) {
+        var acctUsed = L.getAccountUsageCount(S, acct.id);
+        acctDelHint.hidden = acctUsed === 0;
+        acctDelHint.textContent = acctUsed > 0
+          ? ('Used by ' + acctUsed + ' transaction' + (acctUsed === 1 ? '' : 's') + '. Deleting archives it while keeping history.')
+          : '';
+      }
+      if (recSection) {
+        recSection.hidden = false;
+        var curBal = L.computeAccountBalance(S, acct.id);
+        el('account-current-balance').textContent = F.formatDisplay(curBal);
+        el('account-reconcile-toggle').textContent = 'Adjust balance';
+      }
     } else {
       el('account-modal-title').textContent = 'Add account';
       el('account-name').value = '';
+      el('account-kind').value = 'bank';
       el('account-opening').value = '0';
       delBtn.hidden = true;
+      if (acctDelHint) { acctDelHint.hidden = true; acctDelHint.textContent = ''; }
+      if (recSection) recSection.hidden = true;
     }
 
     el('account-modal-backdrop').hidden = false;
     updateBodyLock();
     setTimeout(function () { el('account-name').focus(); }, 40);
+  }
+
+  function updateAdjustPreview() {
+    var preview = el('account-adjust-preview');
+    if (!preview || !editingAccountId) return;
+    var raw = el('account-actual-balance').value;
+    if (!String(raw || '').trim()) {
+      preview.hidden = true;
+      preview.textContent = '';
+      return;
+    }
+    var actualPaise = F.parseRupeesToPaise(raw, { allowZero: true, allowNegative: true });
+    if (actualPaise === null) {
+      preview.hidden = false;
+      preview.textContent = 'Enter a valid amount (up to 2 decimals).';
+      preview.classList.add('text-danger');
+      return;
+    }
+    preview.classList.remove('text-danger');
+    var curBal = L.computeAccountBalance(S, editingAccountId);
+    var diff = actualPaise - curBal;
+    preview.hidden = false;
+    if (diff === 0) {
+      preview.textContent = 'Already matches your current balance.';
+    } else if (diff > 0) {
+      preview.textContent = 'Logs an Income entry of ' + F.formatPaise(diff) + '.';
+    } else {
+      preview.textContent = 'Logs an Expense entry of ' + F.formatPaise(-diff) + '.';
+    }
+  }
+
+  function handleAccountAdjust() {
+    showError('account-form-error', '');
+    if (!editingAccountId) return;
+    var userId = getUserId();
+    if (!userId) return;
+    var acct = S.getById('finance_accounts', editingAccountId);
+    if (!acct) return;
+
+    var actualPaise = F.parseRupeesToPaise(el('account-actual-balance').value, {
+      allowZero: true,
+      allowNegative: true
+    });
+    if (actualPaise === null) {
+      showError('account-form-error', 'Enter a valid actual balance.');
+      el('account-actual-balance').focus();
+      return;
+    }
+    var curBal = L.computeAccountBalance(S, acct.id);
+    var diff = actualPaise - curBal;
+    if (diff === 0) {
+      showError('account-form-error', 'Balance already matches — no adjustment needed.');
+      return;
+    }
+    var now = F.istNowParts();
+    var nowIso = new Date().toISOString();
+    var note = String(el('account-adjust-note').value || '').trim() || 'Balance adjustment';
+    var adjTx = {
+      id: F.uuid(),
+      user_id: userId,
+      type: diff > 0 ? 'income' : 'expense',
+      amount_paise: Math.abs(diff),
+      description: note,
+      account_id: acct.id,
+      to_account_id: null,
+      payment_mode: 'upi',
+      occurred_on: now.date,
+      occurred_at: F.istDateTimeToIso(now.date, now.time),
+      created_at: nowIso,
+      updated_at: nowIso,
+      deleted_at: null
+    };
+    S.putLocalAndQueue('finance_transactions', adjTx).then(function () {
+      closeAccountModal();
+      Sync.schedulePush();
+      var undone = false;
+      hooks.onToast('Balance adjusted (' + F.formatPaise(diff, { showPlus: true }) + ')', {
+        durationMs: 5500,
+        actionLabel: 'Undo',
+        onAction: function () {
+          if (undone) return;
+          undone = true;
+          var uIso = new Date().toISOString();
+          S.putLocalAndQueue('finance_transactions', Object.assign({}, adjTx, {
+            updated_at: uIso,
+            deleted_at: uIso
+          })).then(function () {
+            hooks.onToast('Adjustment undone');
+            Sync.schedulePush();
+          });
+        }
+      });
+    }).catch(function (err) {
+      showError('account-form-error', err.message || 'Could not log adjustment.');
+    });
   }
 
   function closeAccountModal() {
@@ -693,7 +1064,7 @@
       id: existing ? existing.id : F.uuid(),
       user_id: userId,
       name: name,
-      kind: existing ? (existing.kind || 'upi') : 'upi',
+      kind: el('account-kind').value || (existing ? (existing.kind || 'bank') : 'bank'),
       opening_balance_paise: openingPaise,
       sort_order: existing ? existing.sort_order : L.getActiveAccounts(S).length,
       created_at: existing ? existing.created_at : nowIso,
@@ -753,14 +1124,23 @@
     delBtn.textContent = 'Delete';
     el('tag-save-btn').disabled = false;
 
+    var tagDelHint = el('tag-delete-hint');
     if (tag) {
       el('tag-modal-title').textContent = 'Edit tag';
       el('tag-name').value = tag.name || '';
       delBtn.hidden = false;
+      if (tagDelHint) {
+        var tagUsed = L.getTagUsageCount(S, tag.id);
+        tagDelHint.hidden = tagUsed === 0;
+        tagDelHint.textContent = tagUsed > 0
+          ? ('Used by ' + tagUsed + ' transaction' + (tagUsed === 1 ? '' : 's') + '. Deleting archives it while keeping history.')
+          : '';
+      }
     } else {
       el('tag-modal-title').textContent = 'New tag';
       el('tag-name').value = '';
       delBtn.hidden = true;
+      if (tagDelHint) { tagDelHint.hidden = true; tagDelHint.textContent = ''; }
     }
 
     el('tag-modal-backdrop').hidden = false;
@@ -911,6 +1291,10 @@
       delBtn.hidden = true;
     }
 
+    var rolloverCfg = hooks.getBudgetRollover() || { enabledByTag: {} };
+    var enabledByTag = rolloverCfg.enabledByTag || {};
+    el('budget-rollover-toggle').checked = Boolean(tagSel.value && enabledByTag[tagSel.value]);
+
     el('budget-month-note').textContent = 'Applies to ' + F.formatMonthLabel(budgetModalMonth) + ' (main tag spending only).';
     el('budget-modal-backdrop').hidden = false;
     updateBodyLock();
@@ -967,9 +1351,12 @@
     };
 
     var isEdit = Boolean(editingBudgetId);
+    var rolloverEnabled = Boolean(el('budget-rollover-toggle').checked);
     var saveBtn = el('budget-save-btn');
     saveBtn.disabled = true;
     S.putLocalAndQueue('finance_budgets', record).then(function () {
+      return hooks.setBudgetRolloverTag(tagId, rolloverEnabled);
+    }).then(function () {
       saveBtn.disabled = false;
       closeBudgetModal();
       hooks.onToast(isEdit ? 'Budget updated' : 'Budget added');
@@ -1046,14 +1433,209 @@
     });
   }
 
+  /* ------------------------------------------------------------------------
+     Recurring Bill Modal (bills & subscriptions)
+     ------------------------------------------------------------------------ */
+
+  function setBillType(nextType) {
+    billType = nextType === 'income' ? 'income' : 'expense';
+    var btns = document.querySelectorAll('[data-bill-type]');
+    for (var i = 0; i < btns.length; i++) {
+      btns[i].classList.toggle('is-active', btns[i].getAttribute('data-bill-type') === billType);
+    }
+  }
+
+  function setBillMode(nextMode) {
+    billMode = (nextMode === 'cash' || nextMode === 'card') ? nextMode : 'upi';
+    var btns = document.querySelectorAll('[data-bill-mode]');
+    for (var i = 0; i < btns.length; i++) {
+      btns[i].classList.toggle('is-active', btns[i].getAttribute('data-bill-mode') === billMode);
+    }
+  }
+
+  function renderBillTagChips() {
+    var box = el('bill-tag-chips');
+    if (!box) return;
+    var activeTags = L.getActiveTags(S);
+    if (activeTags.length === 0) {
+      box.innerHTML = '<span class="body-xs text-muted">No tags yet.</span>';
+      return;
+    }
+    box.innerHTML = activeTags.map(function (t) {
+      var idx = billTagIds.indexOf(t.id);
+      var cls = 'tag-select-chip' + (idx === 0 ? ' is-main' : (idx > 0 ? ' is-selected' : ''));
+      return '<button type="button" class="' + cls + '" data-bill-toggle-tag="' + F.escapeHtml(t.id) + '">'
+        + F.escapeHtml(t.name)
+        + '</button>';
+    }).join('');
+  }
+
+  function openBillModal(billId) {
+    editingBillId = billId || null;
+    billDeleteArmed = false;
+    showError('bill-form-error', '');
+    var bills = hooks.getRecurringBills() || [];
+    var bill = editingBillId ? bills.find(function (b) { return b.id === editingBillId; }) : null;
+
+    var acctSel = el('bill-account');
+    var accounts = L.getActiveAccounts(S);
+    var saveBtn = el('bill-save-btn');
+    var delBtn = el('bill-delete-btn');
+    delBtn.textContent = 'Delete';
+
+    if (accounts.length === 0) {
+      acctSel.innerHTML = '<option value="">Add an account first</option>';
+      acctSel.disabled = true;
+      saveBtn.disabled = true;
+    } else {
+      acctSel.disabled = false;
+      saveBtn.disabled = false;
+      acctSel.innerHTML = accounts.map(function (a) {
+        return '<option value="' + F.escapeHtml(a.id) + '">' + F.escapeHtml(a.name) + '</option>';
+      }).join('');
+    }
+
+    var now = F.istNowParts();
+    if (bill) {
+      el('bill-modal-title').textContent = 'Edit recurring bill';
+      setBillType(bill.type || 'expense');
+      setBillMode(bill.payment_mode || 'upi');
+      el('bill-title').value = bill.title || '';
+      el('bill-amount').value = F.paiseToInputString(bill.amount_paise);
+      el('bill-frequency').value = bill.frequency || 'monthly';
+      el('bill-next-due').value = bill.next_due_on || now.date;
+      el('bill-active-toggle').checked = bill.active !== false;
+      billTagIds = Array.isArray(bill.tag_ids) ? bill.tag_ids.slice() : [];
+      if (accounts.some(function (a) { return a.id === bill.account_id; })) {
+        acctSel.value = bill.account_id;
+      } else if (accounts.length > 0) {
+        acctSel.value = accounts[0].id;
+      }
+      delBtn.hidden = false;
+    } else {
+      el('bill-modal-title').textContent = 'Add recurring bill';
+      setBillType('expense');
+      setBillMode('upi');
+      el('bill-title').value = '';
+      el('bill-amount').value = '';
+      el('bill-frequency').value = 'monthly';
+      el('bill-next-due').value = now.date;
+      el('bill-active-toggle').checked = true;
+      billTagIds = [];
+      if (accounts.length > 0) acctSel.value = accounts[0].id;
+      delBtn.hidden = true;
+    }
+
+    renderBillTagChips();
+    el('bill-modal-backdrop').hidden = false;
+    updateBodyLock();
+    setTimeout(function () { el('bill-title').focus(); }, 40);
+  }
+
+  function closeBillModal() {
+    el('bill-modal-backdrop').hidden = true;
+    editingBillId = null;
+    billDeleteArmed = false;
+    updateBodyLock();
+  }
+
+  function handleBillSubmit(event) {
+    event.preventDefault();
+    showError('bill-form-error', '');
+    var title = String(el('bill-title').value || '').trim();
+    if (!title) {
+      showError('bill-form-error', 'Enter a bill name.');
+      el('bill-title').focus();
+      return;
+    }
+    var amountPaise = F.parseRupeesToPaise(el('bill-amount').value);
+    if (!amountPaise || amountPaise <= 0) {
+      showError('bill-form-error', 'Enter a valid amount greater than 0.');
+      el('bill-amount').focus();
+      return;
+    }
+    var accountId = el('bill-account').value;
+    if (!accountId) {
+      showError('bill-form-error', 'Add and select an account first.');
+      return;
+    }
+    var nextDue = el('bill-next-due').value || F.istNowParts().date;
+    var frequency = el('bill-frequency').value || 'monthly';
+    var dueDay = parseInt(nextDue.split('-')[2], 10) || 1;
+    var nowIso = new Date().toISOString();
+
+    var bills = (hooks.getRecurringBills() || []).slice();
+    var existingIdx = editingBillId ? bills.findIndex(function (b) { return b.id === editingBillId; }) : -1;
+    var existing = existingIdx >= 0 ? bills[existingIdx] : null;
+    var activeTagSet = {};
+    L.getActiveTags(S).forEach(function (t) { activeTagSet[t.id] = true; });
+
+    var record = {
+      id: existing ? existing.id : F.uuid(),
+      title: title,
+      type: billType,
+      amount_paise: amountPaise,
+      account_id: accountId,
+      payment_mode: billMode,
+      tag_ids: billTagIds.filter(function (id) { return activeTagSet[id]; }),
+      frequency: frequency,
+      due_day: dueDay,
+      next_due_on: nextDue,
+      active: Boolean(el('bill-active-toggle').checked),
+      last_logged_on: existing ? (existing.last_logged_on || null) : null,
+      created_at: existing ? existing.created_at : nowIso,
+      updated_at: nowIso
+    };
+
+    if (existingIdx >= 0) bills[existingIdx] = record;
+    else bills.push(record);
+
+    var saveBtn = el('bill-save-btn');
+    saveBtn.disabled = true;
+    hooks.saveRecurringBills(bills).then(function () {
+      saveBtn.disabled = false;
+      closeBillModal();
+      hooks.onToast(existing ? 'Recurring bill updated' : 'Recurring bill added');
+    }).catch(function (err) {
+      saveBtn.disabled = false;
+      showError('bill-form-error', (err && err.message) ? err.message : 'Could not save bill.');
+    });
+  }
+
+  function handleBillDelete() {
+    if (!editingBillId) return;
+    if (!billDeleteArmed) {
+      billDeleteArmed = true;
+      el('bill-delete-btn').textContent = 'Confirm delete';
+      return;
+    }
+    var bills = (hooks.getRecurringBills() || []).filter(function (b) { return b.id !== editingBillId; });
+    hooks.saveRecurringBills(bills).then(function () {
+      closeBillModal();
+      hooks.onToast('Recurring bill removed');
+    }).catch(function (err) {
+      showError('bill-form-error', (err && err.message) ? err.message : 'Could not delete bill.');
+    });
+  }
+
   function isAnyOpen() {
     return !el('tx-drawer').hidden
       || !el('account-modal-backdrop').hidden
       || !el('tag-modal-backdrop').hidden
-      || !el('budget-modal-backdrop').hidden;
+      || !el('budget-modal-backdrop').hidden
+      || !el('bill-modal-backdrop').hidden;
   }
 
   function closeTopmost() {
+    var suggestBox = el('tx-desc-suggestions');
+    if (suggestBox && !suggestBox.hidden) {
+      hideDescSuggestions();
+      return true;
+    }
+    if (!el('bill-modal-backdrop').hidden) {
+      closeBillModal();
+      return true;
+    }
     if (!el('budget-modal-backdrop').hidden) {
       closeBudgetModal();
       return true;
@@ -1089,19 +1671,107 @@
     var typeBtns = document.querySelectorAll('[data-tx-type]');
     for (var i = 0; i < typeBtns.length; i++) {
       typeBtns[i].addEventListener('click', function () {
-        setTxType(this.getAttribute('data-tx-type'));
+        var next = this.getAttribute('data-tx-type');
+        setTxType(next);
+        hideDescSuggestions();
+        if (isFreshDrawerEntry && !userTouchedDefaults) {
+          var pref = readLastEntryPrefs()[next];
+          if (pref) {
+            var fromSel = el('tx-account');
+            var toSel = el('tx-to-account');
+            if (pref.accountId && Array.from(fromSel.options).some(function (o) { return o.value === pref.accountId; })) {
+              fromSel.value = pref.accountId;
+            }
+            if (next === 'transfer' && pref.toAccountId && pref.toAccountId !== fromSel.value
+              && Array.from(toSel.options).some(function (o) { return o.value === pref.toAccountId; })) {
+              toSel.value = pref.toAccountId;
+            }
+            if (next !== 'transfer' && pref.paymentMode) setPaymentMode(pref.paymentMode);
+          }
+          updateBalancePreview();
+        }
+      });
+    }
+
+    el('tx-amount-plus-btn').addEventListener('click', function () {
+      var amt = el('tx-amount');
+      var v = String(amt.value || '').trim();
+      if (v && !/[+\-*/]$/.test(v)) amt.value = v + '+';
+      amt.focus();
+      updateBalancePreview();
+    });
+
+    var datePickBtns = document.querySelectorAll('[data-date-pick]');
+    for (var dp = 0; dp < datePickBtns.length; dp++) {
+      datePickBtns[dp].addEventListener('click', function () {
+        var today = F.istNowParts().date;
+        el('tx-date').value = this.getAttribute('data-date-pick') === 'yesterday' ? F.addDays(today, -1) : today;
+        syncDateQuickPicks();
+        updateDuplicateWarning();
+      });
+    }
+    el('tx-date').addEventListener('change', function () {
+      syncDateQuickPicks();
+      updateDuplicateWarning();
+    });
+
+    el('tx-form').addEventListener('keydown', function (e) {
+      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+        e.preventDefault();
+        if (!el('tx-save-btn').disabled) {
+          if (typeof this.requestSubmit === 'function') this.requestSubmit();
+          else el('tx-save-btn').click();
+        }
+      }
+    });
+
+    // Description auto-suggest from local transaction history
+    var descInput = el('tx-desc');
+    var suggestBox = el('tx-desc-suggestions');
+    if (descInput && suggestBox) {
+      descInput.addEventListener('focus', function () {
+        if (!editingTxId) renderDescSuggestions();
+      });
+      descInput.addEventListener('input', function () {
+        renderDescSuggestions();
+      });
+      descInput.addEventListener('blur', function () {
+        setTimeout(hideDescSuggestions, 120);
+      });
+      descInput.addEventListener('keydown', function (e) {
+        if (suggestBox.hidden || descSuggestions.length === 0) return;
+        if (e.key === 'ArrowDown') {
+          e.preventDefault();
+          descActiveIdx = (descActiveIdx + 1) % descSuggestions.length;
+          highlightDescSuggestion();
+        } else if (e.key === 'ArrowUp') {
+          e.preventDefault();
+          descActiveIdx = descActiveIdx <= 0 ? descSuggestions.length - 1 : descActiveIdx - 1;
+          highlightDescSuggestion();
+        } else if (e.key === 'Enter' && descActiveIdx >= 0) {
+          e.preventDefault();
+          applyDescSuggestion(descActiveIdx);
+        }
+      });
+      suggestBox.addEventListener('mousedown', function (e) {
+        var opt = e.target.closest('[data-suggest-idx]');
+        if (!opt) return;
+        e.preventDefault();
+        applyDescSuggestion(parseInt(opt.getAttribute('data-suggest-idx'), 10));
       });
     }
 
     var modeBtns = document.querySelectorAll('[data-payment-mode]');
     for (var m = 0; m < modeBtns.length; m++) {
       modeBtns[m].addEventListener('click', function () {
+        userTouchedDefaults = true;
         setPaymentMode(this.getAttribute('data-payment-mode'));
       });
     }
 
     // When transferring with 2+ accounts, avoid accidental From === To mismatch.
     el('tx-account').addEventListener('change', function () {
+      userTouchedDefaults = true;
       if (txType === 'transfer') {
         var toSel = el('tx-to-account');
         if (toSel.value === this.value) {
@@ -1192,6 +1862,15 @@
     });
     el('account-form').addEventListener('submit', handleAccountSubmit);
     el('account-delete-btn').addEventListener('click', handleAccountDelete);
+    el('account-reconcile-toggle').addEventListener('click', function () {
+      var panel = el('account-reconcile-panel');
+      var open = panel.hidden;
+      panel.hidden = !open;
+      this.textContent = open ? 'Hide' : 'Adjust balance';
+      if (open) setTimeout(function () { el('account-actual-balance').focus(); }, 30);
+    });
+    el('account-actual-balance').addEventListener('input', updateAdjustPreview);
+    el('account-adjust-btn').addEventListener('click', handleAccountAdjust);
 
     // Tag modal events
     el('tag-modal-close').addEventListener('click', closeTagModal);
@@ -1210,6 +1889,40 @@
     });
     el('budget-form').addEventListener('submit', handleBudgetSubmit);
     el('budget-delete-btn').addEventListener('click', handleBudgetDelete);
+    el('budget-tag').addEventListener('change', function () {
+      var cfg = hooks.getBudgetRollover() || { enabledByTag: {} };
+      el('budget-rollover-toggle').checked = Boolean(this.value && cfg.enabledByTag && cfg.enabledByTag[this.value]);
+    });
+
+    // Recurring bill modal events
+    el('bill-modal-close').addEventListener('click', closeBillModal);
+    el('bill-cancel-btn').addEventListener('click', closeBillModal);
+    el('bill-modal-backdrop').addEventListener('click', function (e) {
+      if (e.target === this) closeBillModal();
+    });
+    el('bill-form').addEventListener('submit', handleBillSubmit);
+    el('bill-delete-btn').addEventListener('click', handleBillDelete);
+    var billTypeBtns = document.querySelectorAll('[data-bill-type]');
+    for (var bt = 0; bt < billTypeBtns.length; bt++) {
+      billTypeBtns[bt].addEventListener('click', function () {
+        setBillType(this.getAttribute('data-bill-type'));
+      });
+    }
+    var billModeBtns = document.querySelectorAll('[data-bill-mode]');
+    for (var bm = 0; bm < billModeBtns.length; bm++) {
+      billModeBtns[bm].addEventListener('click', function () {
+        setBillMode(this.getAttribute('data-bill-mode'));
+      });
+    }
+    el('bill-tag-chips').addEventListener('click', function (e) {
+      var chip = e.target.closest('[data-bill-toggle-tag]');
+      if (!chip) return;
+      var id = chip.getAttribute('data-bill-toggle-tag');
+      var idx = billTagIds.indexOf(id);
+      if (idx === -1) billTagIds.push(id);
+      else billTagIds.splice(idx, 1);
+      renderBillTagChips();
+    });
 
     // Keep body scroll lock in sync when resizing between mobile and widescreen.
     global.addEventListener('resize', updateBodyLock);
@@ -1222,6 +1935,7 @@
     openAccountModal: openAccountModal,
     openTagModal: openTagModal,
     openBudgetModal: openBudgetModal,
+    openBillModal: openBillModal,
     copyBudgetsFromPreviousMonth: copyBudgetsFromPreviousMonth,
     isAnyOpen: isAnyOpen,
     closeTopmost: closeTopmost

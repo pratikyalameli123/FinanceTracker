@@ -5,27 +5,31 @@ Minimal, offline-first personal finance tracker PWA built in plain HTML, CSS, an
 ## Features
 
 - **Responsive single app:** Bottom tab bar, floating `+` button, and bottom sheet on phone (`< 900px`); persistent sidebar, two-column workspace, and right-hand side panel on laptop (`≥ 900px`, docked at `≥ 1440px`). Light and dark themes.
-- **Today view:** Daily spend total, entry count, income/transfer totals, **Today by tag** (main tag only), live **Account balances** (with total across accounts), and scannable transaction rows showing type badge (`Expense` / `Income` / `Transfer`), account name, payment mode (`UPI` / `Cash` / `Card`), and ordered tags.
+- **Today view:** Daily spend total, entry count, 30-day average & daily safe-to-spend pacing bar, income/transfer totals, **Today by tag** (main tag only, muted tag dots), **Bills due** one-tap logging card, clickable **Account balances** (with kind icons and total), and scannable datewise transaction rows with sticky day headers, type badge, account name, payment mode (`UPI` / `Cash` / `Card`), ordered tags, and quick repeat on desktop hover.
 - **Add / edit / delete transactions:**
-  - Expense, Income, and Transfer support with `UPI` / `Cash` / `Card` payment mode.
+  - Expense, Income, and Transfer support with `UPI` / `Cash` / `Card` payment mode; remembers your last-used account and payment mode per type.
+  - Inline math in **Amount** (`120+45*2`, plus a `+` helper button for mobile keypads) and `Today` / `Yday` date quick-picks.
+  - History auto-suggest on **Spent on** / **Received from** (pre-fills account, payment mode, and tags) and a live duplicate-entry warning hint.
   - Multiple tags per transaction — the **first tag is the main tag** and is the only one counted in budgets, tag breakdowns, and percentages. Inline `+ new tag` creation (auto-saved if you submit directly).
   - Live **After this** balance preview while typing (reverses the old entry cleanly when editing, and shows Indian-grouped formatting for amounts `≥ ₹1,000`).
-  - One-tap **Repeat today** inside Edit Transaction and soft delete with inline confirmation.
-- **Month view:**
-  - `<` / `>` month switcher, **Income** vs. **Total spent**, Net, **Most spent on** (top main tag), **Largest expense**, and Transfers.
-  - **Monthly overview** with pure CSS Income vs. Total spent bars, daily spending bar chart across all days of the month, average daily spend, and peak day.
-  - **By payment mode** breakdown (`UPI` / `Card` / `Cash`).
-  - **Spending by tag** percentage bars (main tag only), tag filter chips, account filter dropdown, search bar, and day-grouped transaction list.
-- **Budgets:** Add, edit, and soft-delete monthly tag limits (tracked by main tag only), over-budget sorting and alerts, **Copy from previous month**, and daily pacing (`₹X/day left`) for the current month.
-- **Accounts:** Opening balance support (allows `0` and negatives for credit cards) with live balance calculation (`opening + income − expense − transfers out + transfers in`).
+  - One-tap **Repeat today** inside Edit Transaction (or hover icon on desktop) and soft delete with a 5.5s **Undo** toast.
+- **Month & Year / Indian FY view:**
+  - **Month | Year** toggle with `<` / `>` switcher, **Income** vs. **Total spent** (with month-over-month delta chip), Net, **Most spent on**, **Largest expense**, and Transfers.
+  - **Monthly overview** with Income vs. Total spent bars, **Bars | Heatmap** toggle, Y-axis scale, hairline gridlines, and tap/hover inline readout.
+  - **By payment mode** (`UPI` / `Card` / `Cash`) and **Spending by tag** (with month-over-month deltas) — both clickable to filter!
+  - Search bar (searches notes, account, payment mode, and **all** tags), transaction type filter (`Expense` / `Income` / `Transfer`), account filter, mode filter, **Clear filters**, and filtered **Export CSV**.
+  - **Year / Indian FY (`Apr–Mar`)** 12-month Income vs. Expense bar chart with axis/gridlines, tap/hover readout, savings rate %, average monthly spend, top tags, payment-mode split, and Year CSV export.
+- **Budgets:** Add, edit, and soft-delete monthly tag limits (main tag only), **80% approaching warning** state, over-budget sorting and alerts, optional **unspent rollover** from the previous month, **Copy from previous month**, and daily pacing (`₹X/day left`) for the current month.
+- **Accounts, tags & recurring bills:** Opening balance support (allows `0` and negatives for credit cards), account kind icons (`Bank` / `UPI` / `Cash` / `Credit Card` / `Wallet` / `Other`), `↑`/`↓` reordering for accounts and tags, **Adjust balance** reconciliation inside Edit account, and local **Recurring bills** (rent, utilities, broadband, subscriptions — Log / Edit / Skip with Undo).
+- **Privacy mask & global search:** One-tap `Hide / Show amounts` (`₹•••••`) toggle and `Ctrl+K` global search & quick-actions palette across all months.
 - **In-app reminders & monthly summary:**
   - 5 editable daily IST reminder slots (`09:00`, `13:00`, `16:00`, `19:00`, `21:30` default) with master and per-slot toggles — shown even if you've already logged transactions that day.
   - Monthly summary banner on the 1st of each month (IST) summarizing the previous month's spend, income, net, top main tag, and over-budget count.
-- **Offline-first sync:**
-  - IndexedDB local store (`paisawise_finance_v1`) with atomic offline mutation outbox (`outbox` coalescing, FK-ordered push, parallel delta pulls, and `keepalive` flush on backgrounding).
+- **Offline-first sync & queue inspector:**
+  - IndexedDB local store (`paisawise_finance_v1`) with atomic offline mutation outbox (`outbox` coalescing, FK-ordered push, parallel delta pulls, and `keepalive` flush on backgrounding), plus an expandable **Pending queue** inspector in Settings with per-item **Retry** and two-tap **Discard**.
   - Service Worker (`sw.js`) caches the local app shell and never intercepts `*.supabase.co`.
-  - Dynamic `theme-color`, persistent storage request, retryable sync-error banner, and in-Settings **Install app** button when supported by the browser.
-- **Backup & export:** CSV export (UTF-8 BOM + spreadsheet formula-injection protection) and full JSON backup export/restore.
+  - Quick-add PWA manifest shortcut (`./?action=add`), dynamic `theme-color`, persistent storage request, retryable sync-error banner, and in-Settings **Install app** button when supported by the browser.
+- **Backup & export:** All, filtered (Month/Year), and date-range CSV export (UTF-8 BOM + spreadsheet formula-injection protection), plus full JSON backup export/restore (including local recurring bills and budget rollover settings).
 
 ## Tech Stack
 
@@ -72,5 +76,12 @@ PLAN.md                     Architecture notes and future backlog
 
 ## Keyboard Shortcuts
 
-- `N` — Open Add transaction (desktop, when not typing in an input)
-- `Esc` — Close open modal or drawer
+- `N` — Open Add transaction (when not typing in an input)
+- `Ctrl+K` / `Cmd+K` — Global search & quick actions
+- `/` — Focus Month search (or open global search from other tabs)
+- `[` / `]` — Previous / next month (or year in Year view)
+- `1`–`4` — Switch tabs (Today, Month, Budgets, Settings)
+- `P` — Toggle privacy mask (`₹•••••`)
+- `Ctrl+Enter` / `Cmd+Enter` — Save inside Add/Edit Transaction drawer
+- `?` — Show keyboard shortcuts legend
+- `Esc` — Close open modal, command palette, or drawer

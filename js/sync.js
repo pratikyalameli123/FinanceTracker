@@ -34,6 +34,7 @@
   var state = 'idle'; // 'idle' | 'syncing' | 'synced' | 'offline' | 'error'
   var lastError = '';
   var lastSyncedAt = '';
+  var lastItemErrors = new Map();
 
   function readSession() {
     try {
@@ -290,9 +291,61 @@
     else if (item.table === 'finance_transactions') failedTxs.add(item.id);
   }
 
+  function getItemError(key) {
+    return lastItemErrors.get(key) || '';
+  }
+
+  function getDependentOutboxCount(targetItem) {
+    if (!targetItem || !global.FinanceStore) return 0;
+    var items = global.FinanceStore.getOutboxSorted();
+    var count = 0;
+    for (var i = 0; i < items.length; i++) {
+      var other = items[i];
+      if (!other || other.key === targetItem.key) continue;
+      var p = other.payload || {};
+      if (targetItem.table === 'finance_accounts' && other.table === 'finance_transactions'
+        && (p.account_id === targetItem.id || p.to_account_id === targetItem.id)) {
+        count++;
+      } else if (targetItem.table === 'finance_tags'
+        && ((other.table === 'finance_transaction_tags' && p.tag_id === targetItem.id)
+          || (other.table === 'finance_budgets' && p.tag_id === targetItem.id))) {
+        count++;
+      } else if (targetItem.table === 'finance_transactions'
+        && other.table === 'finance_transaction_tags' && p.transaction_id === targetItem.id) {
+        count++;
+      }
+    }
+    return count;
+  }
+
+  function fetchRowById(token, table, id) {
+    var url = SUPABASE_URL + '/rest/v1/' + table + '?id=eq.' + encodeURIComponent(id) + '&select=*&limit=1';
+    return fetch(url, {
+      method: 'GET',
+      headers: {
+        apikey: SUPABASE_ANON_KEY,
+        Authorization: 'Bearer ' + token
+      }
+    }).then(function (resp) {
+      if (!resp.ok) {
+        return parseErrorPayload(resp).then(function (msg) {
+          throw createHttpError(msg, resp.status);
+        });
+      }
+      return resp.json().then(function (rows) {
+        return Array.isArray(rows) && rows.length > 0 ? rows[0] : null;
+      });
+    });
+  }
+
   function pushOutbox(preferKeepalive) {
     var store = global.FinanceStore;
     var items = store.getOutboxSorted();
+    var activeKeys = new Set();
+    for (var a = 0; a < items.length; a++) activeKeys.add(items[a].key);
+    lastItemErrors.forEach(function (_v, k) {
+      if (!activeKeys.has(k)) lastItemErrors.delete(k);
+    });
     var needsResync = false;
     var failedAccounts = new Set();
     var failedTags = new Set();
@@ -306,6 +359,7 @@
         if (abortError) return;
         if (isDependencyFailed(item, failedAccounts, failedTags, failedTxs)) {
           recordFailedId(item, failedAccounts, failedTags, failedTxs);
+          lastItemErrors.set(item.key, 'Waiting for parent record to sync');
           return;
         }
         return withTokenRetry(function (token) {
@@ -319,6 +373,7 @@
             }
             return;
           }
+          lastItemErrors.delete(item.key);
           return store.acknowledgeOutboxItem(item.key, item.queuedAt, res.value, item.table).then(function (ack) {
             if (ack && ack.keptNewer) needsResync = true;
           });
@@ -327,8 +382,10 @@
             abortError = err;
             return;
           }
+          var msg = err.message || ('Failed to sync ' + item.table);
           recordFailedId(item, failedAccounts, failedTags, failedTxs);
-          errors.push(err.message || ('Failed to sync ' + item.table));
+          lastItemErrors.set(item.key, msg);
+          errors.push(msg);
         });
       });
     });
@@ -336,6 +393,100 @@
     return chain.then(function () {
       if (abortError) throw abortError;
       return { needsResync: needsResync, errors: errors };
+    });
+  }
+
+  function retryOutboxItem(key) {
+    var store = global.FinanceStore;
+    var item = store.getOutboxItem(key);
+    if (!item) return Promise.resolve({ ok: false, error: 'Item no longer pending.' });
+    if (!readSession()) return Promise.resolve({ ok: false, error: 'Please sign in first.' });
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      state = 'offline';
+      emitStatus();
+      return Promise.resolve({ ok: false, error: 'You are offline.' });
+    }
+    if (syncPromise) {
+      return Promise.resolve({ ok: false, error: 'Sync already in progress.' });
+    }
+
+    state = 'syncing';
+    emitStatus();
+
+    syncPromise = withTokenRetry(function (token) {
+      return upsertRow(token, item, false);
+    }).then(function (res) {
+      if (!res.ok) {
+        throw res.network ? new TypeError('Network unavailable') : createHttpError('Session expired', 401);
+      }
+      lastItemErrors.delete(key);
+      return store.acknowledgeOutboxItem(item.key, item.queuedAt, res.value, item.table).then(function () {
+        if (store.getPendingCount() === 0 || lastItemErrors.size === 0) {
+          state = 'synced';
+          lastError = '';
+        } else {
+          state = 'error';
+        }
+        emitStatus();
+        return { ok: true };
+      });
+    }).catch(function (err) {
+      var msg = (err && err.message) ? err.message : ('Failed to sync ' + item.table);
+      if (isNetworkError(err)) {
+        state = 'offline';
+        lastError = '';
+      } else {
+        state = 'error';
+        lastError = msg;
+        lastItemErrors.set(key, msg);
+      }
+      emitStatus();
+      return { ok: false, error: msg };
+    }).then(function (out) {
+      syncPromise = null;
+      return out;
+    }, function (err) {
+      syncPromise = null;
+      throw err;
+    });
+
+    return syncPromise;
+  }
+
+  function discardOutboxItem(key) {
+    var store = global.FinanceStore;
+    var item = store.getOutboxItem(key);
+    if (!item) return Promise.resolve({ ok: false, error: 'Item no longer pending.' });
+    if (syncPromise) {
+      return Promise.resolve({ ok: false, error: 'Sync already in progress.' });
+    }
+
+    var isOnline = Boolean(readSession() && (typeof navigator === 'undefined' || navigator.onLine !== false));
+    var fetchPromise = isOnline
+      ? withTokenRetry(function (token) {
+        return fetchRowById(token, item.table, item.id);
+      }).then(function (res) {
+        return { fetched: Boolean(res && res.ok), row: (res && res.ok) ? res.value : null };
+      }).catch(function () {
+        return { fetched: false, row: null };
+      })
+      : Promise.resolve({ fetched: false, row: null });
+
+    return fetchPromise.then(function (serverRes) {
+      var finalize = serverRes.fetched
+        ? store.removeOutboxAndReplace(key, item.table, item.id, serverRes.row)
+        : store.removeOutboxAndReplace(key, null, null, null).then(function () {
+          return store.setMeta('cursor:' + item.table, '');
+        });
+      return finalize.then(function () {
+        lastItemErrors.delete(key);
+        if (lastItemErrors.size === 0 && isOnline && (store.getPendingCount() === 0 || state === 'error')) {
+          state = 'synced';
+          lastError = '';
+        }
+        emitStatus();
+        return { ok: true, revertedFromServer: serverRes.fetched };
+      });
     });
   }
 
@@ -574,6 +725,7 @@
     state = 'idle';
     lastError = '';
     lastSyncedAt = '';
+    lastItemErrors.clear();
 
     return global.FinanceStore.clearUserData().then(function () {
       emitStatus();
@@ -592,7 +744,7 @@
   function init() {
     lastSyncedAt = global.FinanceStore.getMeta('lastSyncedAt', '');
     global.FinanceStore.subscribe(function (reason) {
-      if (reason === 'local_write' || reason === 'outbox_ack' || reason === 'cleared') {
+      if (reason === 'local_write' || reason === 'outbox_ack' || reason === 'outbox_discard' || reason === 'cleared') {
         emitStatus();
       }
     });
@@ -639,6 +791,10 @@
     signOut: signOut,
     syncNow: syncNow,
     schedulePush: schedulePush,
-    syncOnFocus: syncOnFocus
+    syncOnFocus: syncOnFocus,
+    getItemError: getItemError,
+    getDependentOutboxCount: getDependentOutboxCount,
+    retryOutboxItem: retryOutboxItem,
+    discardOutboxItem: discardOutboxItem
   };
 })(window);

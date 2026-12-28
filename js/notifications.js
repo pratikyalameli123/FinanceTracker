@@ -242,11 +242,12 @@
       var dismissedMonth = settings ? settings.last_dismissed_summary_month : null;
       if (dismissedMonth !== prevMonth) {
         var mSum = L.summarizeMonth(S, prevMonth);
-        var bSum = L.summarizeBudgets(S, prevMonth);
+        var rolloverCfg = S.getMeta('budget_rollover:' + userId, null);
+        var bSum = L.summarizeBudgets(S, prevMonth, rolloverCfg);
         var parts = [
-          'Spent ' + F.formatPaise(mSum.expensePaise),
-          'Income ' + F.formatPaise(mSum.incomePaise),
-          'Net ' + F.formatPaise(mSum.netPaise, { showPlus: true })
+          'Spent ' + F.formatDisplay(mSum.expensePaise),
+          'Income ' + F.formatDisplay(mSum.incomePaise),
+          'Net ' + F.formatDisplay(mSum.netPaise, { showPlus: true })
         ];
         if (mSum.topCategory) {
           parts.push('Top: ' + mSum.topCategory.name);

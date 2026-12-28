@@ -126,6 +126,17 @@
           <kbd class="kbd kbd-on-accent" aria-hidden="true">N</kbd>
         </button>
 
+        <button id="sidebar-search-btn" type="button" class="sidebar-search-btn">
+          <span class="btn-add-label">
+            <svg class="icon-16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="11" cy="11" r="8"/>
+              <path d="m21 21-4.3-4.3"/>
+            </svg>
+            <span>Search</span>
+          </span>
+          <kbd class="kbd" aria-hidden="true">Ctrl K</kbd>
+        </button>
+
         <nav class="sidebar-nav">
           <button type="button" class="nav-item is-active" data-nav="today">
             <svg class="icon-18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -163,9 +174,20 @@
           <span class="sync-dot" id="sidebar-sync-dot" aria-hidden="true"></span>
           <span id="sidebar-sync-label">Synced</span>
         </button>
+        <button id="sidebar-privacy-btn" type="button" class="sidebar-util-btn js-privacy-toggle" aria-label="Hide amounts">
+          <span class="privacy-icon-slot" aria-hidden="true"></span>
+          <span id="sidebar-privacy-label">Hide amounts</span>
+        </button>
         <button id="sidebar-theme-btn" type="button" class="sidebar-util-btn">
           <span class="theme-icon-slot" aria-hidden="true"></span>
           <span>Toggle theme</span>
+        </button>
+        <button id="sidebar-shortcuts-btn" type="button" class="sidebar-util-btn">
+          <svg class="icon-16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="10"/>
+            <path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3M12 17h.01"/>
+          </svg>
+          <span>Shortcuts</span>
         </button>
       </div>
     </aside>
@@ -204,6 +226,12 @@
             <p id="today-date-label" class="body-sm text-muted"></p>
           </div>
           <div class="header-actions-mobile">
+            <button id="mobile-search-btn" type="button" class="icon-circle-btn" aria-label="Search transactions">
+              <svg class="icon-16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="11" cy="11" r="8"/>
+                <path d="m21 21-4.3-4.3"/>
+              </svg>
+            </button>
             <button id="mobile-sync-pill" type="button" class="sync-pill" title="Sync now">
               <span class="sync-dot" id="mobile-sync-dot" aria-hidden="true"></span>
               <span id="mobile-sync-label">Synced</span>
@@ -219,13 +247,19 @@
             <article class="card summary-hero-card">
               <div class="summary-hero-top">
                 <span class="body-sm text-muted">Spent today</span>
-                <span id="today-count-mobile" class="body-sm text-muted mobile-only tabular-nums">0 entries</span>
+                <div class="summary-hero-top-right">
+                  <span id="today-count-mobile" class="body-sm text-muted mobile-only tabular-nums">0 entries</span>
+                  <button id="today-privacy-btn" type="button" class="privacy-toggle-btn js-privacy-toggle" aria-label="Hide amounts" title="Hide amounts">
+                    <span class="privacy-icon-slot" aria-hidden="true"></span>
+                  </button>
+                </div>
               </div>
               <div id="today-spent-total" class="display-lg tabular-nums">&#8377;0</div>
               <div class="summary-hero-meta desktop-only">
                 <span class="body-sm text-muted">Entries logged</span>
                 <span id="today-count-desktop" class="label-lg tabular-nums">0</span>
               </div>
+              <div id="today-pacing-wrap" class="today-pacing-wrap" hidden></div>
               <div id="today-extra-totals" class="summary-extra-totals" hidden></div>
             </article>
 
@@ -238,13 +272,14 @@
             <article id="today-balances-card" class="card summary-list-card" hidden>
               <div class="settings-card-head">
                 <h2 class="title-md">Account balances</h2>
-                <span class="body-xs text-muted">Approx.</span>
+                <span class="body-xs text-muted">Tap to view</span>
               </div>
               <ul id="today-balances-list" class="breakdown-list"></ul>
             </article>
           </div>
 
           <div class="col-detail">
+            <div id="today-bills-due-card" class="card bills-due-card" hidden></div>
             <div class="section-row-head">
               <h2 class="label-lg">Transactions</h2>
               <span class="body-sm text-muted desktop-only">Press <kbd class="kbd">N</kbd> to add</span>
@@ -257,27 +292,48 @@
       <!-- MONTH VIEW -->
       <section id="page-month" class="page" data-page="month" aria-label="Month" hidden>
         <header class="page-header page-header-month">
-          <div class="month-switcher">
-            <button type="button" class="icon-circle-btn js-month-prev" aria-label="Previous month">
-              <svg class="icon-18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <path d="m15 18-6-6 6-6"/>
-              </svg>
-            </button>
-            <h1 id="month-heading-label" class="headline-lg month-heading"></h1>
-            <button type="button" class="icon-circle-btn js-month-next" aria-label="Next month">
-              <svg class="icon-18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <path d="m9 18 6-6-6-6"/>
-              </svg>
-            </button>
-          </div>
-          <div class="header-actions-mobile">
-            <button type="button" class="icon-circle-btn js-theme-toggle" aria-label="Toggle theme">
+          <div class="month-header-top">
+            <div class="month-header-left">
+              <div id="month-period-switcher" class="month-switcher">
+                <button type="button" class="icon-circle-btn js-month-prev" aria-label="Previous month">
+                  <svg class="icon-18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="m15 18-6-6 6-6"/>
+                  </svg>
+                </button>
+                <h1 id="month-heading-label" class="headline-lg month-heading"></h1>
+                <button type="button" class="icon-circle-btn js-month-next" aria-label="Next month">
+                  <svg class="icon-18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="m9 18 6-6-6-6"/>
+                  </svg>
+                </button>
+              </div>
+              <div id="year-period-switcher" class="month-switcher" hidden>
+                <button type="button" class="icon-circle-btn js-year-prev" aria-label="Previous year">
+                  <svg class="icon-18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="m15 18-6-6 6-6"/>
+                  </svg>
+                </button>
+                <h1 id="year-heading-label" class="headline-lg month-heading"></h1>
+                <button type="button" class="icon-circle-btn js-year-next" aria-label="Next year">
+                  <svg class="icon-18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="m9 18 6-6-6-6"/>
+                  </svg>
+                </button>
+              </div>
+            </div>
+            <button type="button" class="icon-circle-btn mobile-only js-theme-toggle" aria-label="Toggle theme">
               <span class="theme-icon-slot" aria-hidden="true"></span>
             </button>
           </div>
+          <div class="month-header-right">
+            <div id="month-view-toggle" class="segmented segmented-compact segmented-month-toggle" role="group" aria-label="Period view">
+              <button type="button" class="segmented-btn is-active" data-period-view="month">Month</button>
+              <button type="button" class="segmented-btn" data-period-view="year">Year</button>
+            </div>
+          </div>
         </header>
 
-        <div class="two-col-grid">
+        <div id="month-view-container" class="two-col-grid">
           <div class="col-summary">
             <div class="stat-pair-grid">
               <article class="card stat-mini-card">
@@ -287,6 +343,7 @@
               <article class="card stat-mini-card">
                 <span class="body-sm text-muted">Total spent</span>
                 <div id="month-expense-total" class="headline-md tabular-nums">&#8377;0</div>
+                <span id="month-expense-delta" class="delta-chip tabular-nums" hidden></span>
               </article>
             </div>
 
@@ -294,21 +351,46 @@
 
             <article id="month-overview-card" class="card summary-list-card" hidden>
               <div class="settings-card-head">
-                <h2 class="title-md">Monthly overview</h2>
-                <span id="month-avg-label" class="body-xs text-muted tabular-nums"></span>
+                <div>
+                  <h2 class="title-md">Monthly overview</h2>
+                  <span id="month-avg-label" class="body-xs text-muted tabular-nums"></span>
+                </div>
+                <div id="month-chart-mode-toggle" class="segmented segmented-compact segmented-xs" role="group" aria-label="Spending chart style">
+                  <button type="button" class="segmented-btn is-active" data-chart-mode="bars">Bars</button>
+                  <button type="button" class="segmented-btn" data-chart-mode="heatmap">Heatmap</button>
+                </div>
               </div>
               <div id="month-compare-bars" class="overview-compare"></div>
-              <div id="month-daily-chart" class="daily-chart" aria-label="Daily spending chart"></div>
+              <div id="month-daily-chart-wrap" class="chart-axis-wrap">
+                <div id="month-daily-axis" class="chart-y-axis tabular-nums" aria-hidden="true"></div>
+                <div class="chart-plot-area">
+                  <div class="chart-gridlines" aria-hidden="true"><span></span><span></span><span></span></div>
+                  <div id="month-daily-chart" class="daily-chart" aria-label="Daily spending chart"></div>
+                </div>
+              </div>
+              <div id="month-heatmap-wrap" class="heatmap-wrap" hidden>
+                <div class="heatmap-weekdays" aria-hidden="true">
+                  <span>M</span><span>T</span><span>W</span><span>T</span><span>F</span><span>S</span><span>S</span>
+                </div>
+                <div id="month-heatmap-grid" class="heatmap-grid" aria-label="Monthly spending heatmap"></div>
+              </div>
+              <div id="month-daily-readout" class="chart-readout body-xs text-muted tabular-nums"></div>
               <div id="month-peak-label" class="body-xs text-muted tabular-nums overview-foot"></div>
             </article>
 
             <article id="month-mode-card" class="card summary-list-card" hidden>
-              <h2 class="title-md">By payment mode</h2>
+              <div class="settings-card-head">
+                <h2 class="title-md">By payment mode</h2>
+                <span class="body-xs text-muted">Tap to filter</span>
+              </div>
               <div id="month-mode-list" class="progress-breakdown"></div>
             </article>
 
             <article id="month-by-tag-card" class="card summary-list-card">
-              <h2 class="title-md">Spending by tag</h2>
+              <div class="settings-card-head">
+                <h2 class="title-md">Spending by tag</h2>
+                <span class="body-xs text-muted">Tap to filter</span>
+              </div>
               <p class="body-xs text-muted card-hint">Counts main tag only.</p>
               <div id="month-by-tag-list" class="progress-breakdown"></div>
             </article>
@@ -316,8 +398,7 @@
 
           <div class="col-detail">
             <div class="month-controls">
-              <div id="month-tag-filters" class="filter-chip-row" role="tablist" aria-label="Filter by main tag"></div>
-              <div class="month-filter-inputs">
+              <div class="month-filter-inputs month-filter-inputs-4">
                 <div class="input-wrap search-wrap">
                   <span class="input-icon-left" aria-hidden="true">
                     <svg class="icon-16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
@@ -327,12 +408,95 @@
                   </span>
                   <input id="month-search-input" class="input input-sm input-has-left" type="search" placeholder="Search notes, account, or tag">
                 </div>
+                <select id="month-type-filter" class="input input-sm select-input" aria-label="Filter by transaction type">
+                  <option value="all">All types</option>
+                  <option value="expense">Expense</option>
+                  <option value="income">Income</option>
+                  <option value="transfer">Transfer</option>
+                </select>
                 <select id="month-account-filter" class="input input-sm select-input" aria-label="Filter by account">
                   <option value="all">All accounts</option>
                 </select>
+                <select id="month-mode-filter" class="input input-sm select-input" aria-label="Filter by payment mode">
+                  <option value="all">All modes</option>
+                  <option value="upi">UPI</option>
+                  <option value="card">Card</option>
+                  <option value="cash">Cash</option>
+                </select>
+              </div>
+              <div class="month-toolbar-row">
+                <div class="month-toolbar-left">
+                  <span id="month-filter-count" class="body-xs text-muted tabular-nums"></span>
+                  <button id="month-clear-filters-btn" type="button" class="btn-text-accent btn-xs" hidden>Clear filters</button>
+                </div>
+                <button id="month-export-csv-btn" type="button" class="btn-outline btn-xs">Export CSV</button>
               </div>
             </div>
             <div id="month-tx-container"></div>
+          </div>
+        </div>
+
+        <div id="year-view-container" class="two-col-grid" hidden>
+          <div class="col-summary">
+            <div class="stat-pair-grid">
+              <article class="card stat-mini-card">
+                <span class="body-sm text-muted">Income</span>
+                <div id="year-income-total" class="headline-md text-accent tabular-nums">&#8377;0</div>
+              </article>
+              <article class="card stat-mini-card">
+                <span class="body-sm text-muted">Total spent</span>
+                <div id="year-expense-total" class="headline-md tabular-nums">&#8377;0</div>
+              </article>
+            </div>
+
+            <article id="year-net-strip" class="card stat-net-strip" hidden></article>
+
+            <article id="year-mode-card" class="card summary-list-card" hidden>
+              <h2 class="title-md">By payment mode</h2>
+              <div id="year-mode-list" class="progress-breakdown"></div>
+            </article>
+
+            <article id="year-by-tag-card" class="card summary-list-card" hidden>
+              <h2 class="title-md">Top tags</h2>
+              <p class="body-xs text-muted card-hint">Counts main tag only.</p>
+              <div id="year-by-tag-list" class="progress-breakdown"></div>
+            </article>
+          </div>
+
+          <div class="col-detail">
+            <div class="year-toolbar-row">
+              <div id="year-basis-toggle" class="segmented segmented-compact" role="group" aria-label="Year calendar basis">
+                <button type="button" class="segmented-btn is-active" data-year-basis="calendar">Calendar</button>
+                <button type="button" class="segmented-btn" data-year-basis="fy">FY (Apr&ndash;Mar)</button>
+              </div>
+              <button id="year-export-csv-btn" type="button" class="btn-outline btn-xs">Export CSV</button>
+            </div>
+
+            <article class="card summary-list-card">
+              <div class="settings-card-head">
+                <h2 class="title-md">Income vs. Expense</h2>
+                <div class="year-legend body-xs text-muted">
+                  <span class="legend-item"><span class="legend-dot is-income"></span>Income</span>
+                  <span class="legend-item"><span class="legend-dot is-expense"></span>Spent</span>
+                </div>
+              </div>
+              <div class="chart-axis-wrap year-chart-axis-wrap">
+                <div id="year-chart-axis" class="chart-y-axis tabular-nums" aria-hidden="true"></div>
+                <div class="chart-plot-area">
+                  <div class="chart-gridlines" aria-hidden="true"><span></span><span></span><span></span></div>
+                  <div id="year-bar-chart" class="year-bar-chart" aria-label="12-month income vs expense chart"></div>
+                </div>
+              </div>
+              <div id="year-chart-readout" class="chart-readout chart-readout-year body-xs text-muted tabular-nums"></div>
+            </article>
+
+            <article class="card summary-list-card">
+              <div class="settings-card-head">
+                <h2 class="title-md">Monthly savings rate</h2>
+                <span class="body-xs text-muted">Tap a month to open</span>
+              </div>
+              <div id="year-months-list" class="year-months-list"></div>
+            </article>
           </div>
         </div>
       </section>
@@ -376,9 +540,17 @@
                   <span class="body-sm text-muted">Spent so far</span>
                   <span id="budgets-total-spent" class="label-lg tabular-nums">&#8377;0 (0%)</span>
                 </div>
+                <div id="budgets-warning-row" class="budget-summary-row" hidden>
+                  <span class="body-sm text-muted">Approaching (80%+)</span>
+                  <span id="budgets-warning-count" class="label-lg tabular-nums text-warning">0 tags</span>
+                </div>
                 <div class="budget-summary-row">
                   <span class="body-sm text-muted">Over budget</span>
                   <span id="budgets-over-count" class="label-lg tabular-nums">0 tags</span>
+                </div>
+                <div id="budgets-rollover-row" class="budget-summary-row" hidden>
+                  <span class="body-sm text-muted">Included rollover</span>
+                  <span id="budgets-rollover-total" class="label-lg tabular-nums text-accent">&#8377;0</span>
                 </div>
               </div>
               <p class="body-xs text-muted card-hint">Tracked by each expense's main tag only.</p>
@@ -407,105 +579,163 @@
 
         <div class="settings-grid">
           <div class="settings-col">
-            <article class="card settings-card">
-              <div class="settings-card-head">
-                <h2 class="title-md">Accounts</h2>
-                <button id="add-account-btn" type="button" class="btn-text-accent">+ Add account</button>
-              </div>
-              <div id="settings-accounts-list"></div>
-            </article>
+            <details id="settings-group-data" class="card settings-accordion" open>
+              <summary class="settings-accordion-summary">
+                <span class="title-md">Accounts, Tags &amp; Bills</span>
+                <span id="settings-group-data-meta" class="body-xs text-muted tabular-nums"></span>
+              </summary>
+              <div class="settings-accordion-body">
+                <div class="settings-subsection">
+                  <div class="settings-card-head">
+                    <h2 class="label-lg">Accounts</h2>
+                    <button id="add-account-btn" type="button" class="btn-text-accent">+ Add account</button>
+                  </div>
+                  <div id="settings-accounts-list"></div>
+                </div>
 
-            <article class="card settings-card">
-              <div class="settings-card-head">
-                <h2 class="title-md">Tags</h2>
-                <button id="add-tag-btn" type="button" class="btn-text-accent">+ New tag</button>
+                <div class="settings-subsection">
+                  <div class="settings-card-head">
+                    <h2 class="label-lg">Tags</h2>
+                    <div class="settings-inline-actions">
+                      <button id="tags-reorder-toggle" type="button" class="btn-outline btn-xs">Reorder</button>
+                      <button id="add-tag-btn" type="button" class="btn-text-accent">+ New tag</button>
+                    </div>
+                  </div>
+                  <div id="settings-tags-list"></div>
+                </div>
+
+                <div class="settings-subsection">
+                  <div class="settings-card-head">
+                    <div>
+                      <h2 class="label-lg">Recurring bills</h2>
+                      <p class="body-xs text-muted card-hint">Rent, utilities, broadband &amp; subscriptions (one-tap log on Today)</p>
+                    </div>
+                    <button id="add-bill-btn" type="button" class="btn-text-accent">+ Add bill</button>
+                  </div>
+                  <div id="settings-bills-list"></div>
+                </div>
               </div>
-              <div id="settings-tags-list"></div>
-            </article>
+            </details>
+
+            <details id="settings-group-reminders" class="card settings-accordion">
+              <summary class="settings-accordion-summary">
+                <span class="title-md">Reminders &amp; Summary</span>
+                <span id="settings-group-reminders-meta" class="body-xs text-muted"></span>
+              </summary>
+              <div class="settings-accordion-body">
+                <div class="settings-subsection">
+                  <div class="settings-row-split">
+                    <div>
+                      <h2 class="label-lg">Daily reminders</h2>
+                      <p class="body-sm text-muted">Sent in IST even if you've already logged today</p>
+                    </div>
+                    <label class="switch" aria-label="Enable daily reminders">
+                      <input id="reminders-master-toggle" type="checkbox" checked>
+                      <span class="switch-track"></span>
+                    </label>
+                  </div>
+                  <div id="reminders-slots-list" class="reminders-list"></div>
+                </div>
+
+                <div class="settings-subsection">
+                  <div class="settings-row-split">
+                    <div>
+                      <h2 class="label-lg">Monthly summary</h2>
+                      <p class="body-sm text-muted">Shown on the 1st of each month (IST)</p>
+                    </div>
+                    <label class="switch" aria-label="Enable monthly summary">
+                      <input id="monthly-summary-toggle" type="checkbox" checked>
+                      <span class="switch-track"></span>
+                    </label>
+                  </div>
+                  <div class="reminder-slot-row">
+                    <span class="body-sm text-muted">Display time (IST)</span>
+                    <input id="monthly-summary-time" class="input input-sm tabular-nums reminder-time-input" type="time" value="09:00">
+                  </div>
+                </div>
+              </div>
+            </details>
           </div>
 
           <div class="settings-col">
-            <article class="card settings-card">
-              <h2 class="title-md">Appearance</h2>
-              <div class="segmented" role="group" aria-label="Theme">
-                <button type="button" class="segmented-btn" data-theme-choice="light">Light</button>
-                <button type="button" class="segmented-btn" data-theme-choice="dark">Dark</button>
-              </div>
-            </article>
-
-            <article class="card settings-card">
-              <div class="settings-row-split">
-                <div>
-                  <h2 class="title-md">Sync</h2>
-                  <p id="settings-sync-detail" class="body-sm text-muted">Checking status...</p>
+            <details id="settings-group-sync" class="card settings-accordion" open>
+              <summary class="settings-accordion-summary">
+                <span class="title-md">Sync &amp; Backup</span>
+                <span id="settings-group-sync-meta" class="body-xs text-muted tabular-nums"></span>
+              </summary>
+              <div class="settings-accordion-body">
+                <div class="settings-subsection">
+                  <div class="settings-row-split">
+                    <div>
+                      <h2 class="label-lg">Sync</h2>
+                      <p id="settings-sync-detail" class="body-sm text-muted">Checking status...</p>
+                    </div>
+                    <button id="settings-sync-now-btn" type="button" class="btn-outline btn-sm">Sync now</button>
+                  </div>
+                  <details id="sync-queue-details" class="sync-queue-details">
+                    <summary id="sync-queue-summary" class="sync-queue-summary">Pending queue (0)</summary>
+                    <div id="sync-queue-list" class="sync-queue-list"></div>
+                  </details>
                 </div>
-                <button id="settings-sync-now-btn" type="button" class="btn-outline btn-sm">Sync now</button>
-              </div>
-            </article>
 
-            <article class="card settings-card">
-              <div>
-                <h2 class="title-md">Backup &amp; export</h2>
-                <p class="body-sm text-muted">CSV for spreadsheets, or JSON for full restore</p>
-              </div>
-              <div class="backup-btn-row">
-                <button id="export-csv-btn" type="button" class="btn-outline btn-sm">Export CSV</button>
-                <button id="export-json-btn" type="button" class="btn-outline btn-sm">Export JSON</button>
-                <button id="import-json-btn" type="button" class="btn-outline btn-sm">Import JSON</button>
-                <input id="import-json-input" type="file" accept="application/json,.json" hidden>
-              </div>
-            </article>
-
-            <article id="settings-install-card" class="card settings-card" hidden>
-              <div class="settings-row-split">
-                <div>
-                  <h2 class="title-md">Install app</h2>
-                  <p class="body-sm text-muted">Add Paisawise to your home screen or desktop</p>
+                <div class="settings-subsection">
+                  <div>
+                    <h2 class="label-lg">Backup &amp; export</h2>
+                    <p class="body-sm text-muted">CSV for spreadsheets, or JSON for full restore</p>
+                  </div>
+                  <div class="backup-btn-row">
+                    <button id="export-csv-btn" type="button" class="btn-outline btn-sm">Export all CSV</button>
+                    <button id="export-json-btn" type="button" class="btn-outline btn-sm">Export JSON</button>
+                    <button id="import-json-btn" type="button" class="btn-outline btn-sm">Import JSON</button>
+                    <input id="import-json-input" type="file" accept="application/json,.json" hidden>
+                  </div>
+                  <div class="export-range-box">
+                    <span class="label-sm field-label">Export date range (CSV)</span>
+                    <div class="export-range-controls">
+                      <input id="export-range-from" class="input input-sm tabular-nums" type="date" aria-label="Export from date">
+                      <input id="export-range-to" class="input input-sm tabular-nums" type="date" aria-label="Export to date">
+                      <button id="export-range-csv-btn" type="button" class="btn-outline btn-sm">Export</button>
+                    </div>
+                  </div>
                 </div>
-                <button id="install-app-btn" type="button" class="btn-primary btn-sm">Install</button>
               </div>
-            </article>
+            </details>
 
-            <article class="card settings-card">
-              <div class="settings-row-split">
-                <div>
-                  <h2 class="title-md">Daily reminders</h2>
-                  <p class="body-sm text-muted">Sent in IST even if you've already logged today</p>
+            <details id="settings-group-app" class="card settings-accordion">
+              <summary class="settings-accordion-summary">
+                <span class="title-md">Appearance &amp; Session</span>
+                <span class="body-xs text-muted">Theme, install &amp; sign out</span>
+              </summary>
+              <div class="settings-accordion-body">
+                <div class="settings-subsection">
+                  <h2 class="label-lg">Appearance</h2>
+                  <div class="segmented" role="group" aria-label="Theme">
+                    <button type="button" class="segmented-btn" data-theme-choice="light">Light</button>
+                    <button type="button" class="segmented-btn" data-theme-choice="dark">Dark</button>
+                  </div>
                 </div>
-                <label class="switch" aria-label="Enable daily reminders">
-                  <input id="reminders-master-toggle" type="checkbox" checked>
-                  <span class="switch-track"></span>
-                </label>
-              </div>
-              <div id="reminders-slots-list" class="reminders-list"></div>
-            </article>
 
-            <article class="card settings-card">
-              <div class="settings-row-split">
-                <div>
-                  <h2 class="title-md">Monthly summary</h2>
-                  <p class="body-sm text-muted">Shown on the 1st of each month (IST)</p>
+                <div id="settings-install-card" class="settings-subsection" hidden>
+                  <div class="settings-row-split">
+                    <div>
+                      <h2 class="label-lg">Install app</h2>
+                      <p class="body-sm text-muted">Add Paisawise to your home screen or desktop</p>
+                    </div>
+                    <button id="install-app-btn" type="button" class="btn-primary btn-sm">Install</button>
+                  </div>
                 </div>
-                <label class="switch" aria-label="Enable monthly summary">
-                  <input id="monthly-summary-toggle" type="checkbox" checked>
-                  <span class="switch-track"></span>
-                </label>
-              </div>
-              <div class="reminder-slot-row">
-                <span class="body-sm text-muted">Display time (IST)</span>
-                <input id="monthly-summary-time" class="input input-sm tabular-nums reminder-time-input" type="time" value="09:00">
-              </div>
-            </article>
 
-            <article class="card settings-card">
-              <div class="settings-row-split">
-                <div>
-                  <h2 class="title-md">Account session</h2>
-                  <p id="settings-session-note" class="body-sm text-muted">Signed in</p>
+                <div class="settings-subsection">
+                  <div class="settings-row-split">
+                    <div>
+                      <h2 class="label-lg">Account session</h2>
+                      <p id="settings-session-note" class="body-sm text-muted">Signed in</p>
+                    </div>
+                    <button id="signout-btn" type="button" class="btn-danger-outline btn-sm">Sign out</button>
+                  </div>
                 </div>
-                <button id="signout-btn" type="button" class="btn-danger-outline btn-sm">Sign out</button>
               </div>
-            </article>
+            </details>
           </div>
         </div>
       </section>
@@ -582,17 +812,26 @@
         <button id="tx-goto-accounts-btn" type="button" class="btn-text-accent">Go to Settings</button>
       </div>
 
-      <div class="field">
-        <label class="label-sm field-label" for="tx-amount">Amount</label>
-        <div class="amount-input-wrap">
-          <span class="amount-prefix" aria-hidden="true">&#8377;</span>
-          <input id="tx-amount" class="amount-input tabular-nums" type="text" inputmode="decimal" autocomplete="off" placeholder="0" required>
-        </div>
+      <div id="tx-bill-banner" class="banner banner-accent" hidden>
+        <span id="tx-bill-banner-text">Logging recurring bill — saving marks it done for this cycle.</span>
       </div>
 
       <div class="field">
+        <div class="field-label-row">
+          <label class="label-sm field-label" for="tx-amount">Amount</label>
+          <span class="body-xs text-muted">Supports math like 120+45</span>
+        </div>
+        <div class="amount-input-wrap">
+          <span class="amount-prefix" aria-hidden="true">&#8377;</span>
+          <input id="tx-amount" class="amount-input tabular-nums" type="text" inputmode="decimal" autocomplete="off" placeholder="0" required>
+          <button id="tx-amount-plus-btn" type="button" class="amount-op-btn" title="Add another amount (+)" aria-label="Insert plus sign">+</button>
+        </div>
+      </div>
+
+      <div class="field desc-suggest-wrap">
         <label id="tx-desc-label" class="label-sm field-label" for="tx-desc">Spent on</label>
-        <input id="tx-desc" class="input" type="text" maxlength="200" placeholder="Add a short note">
+        <input id="tx-desc" class="input" type="text" maxlength="200" autocomplete="off" placeholder="Add a short note" aria-autocomplete="list" aria-controls="tx-desc-suggestions">
+        <div id="tx-desc-suggestions" class="desc-suggestions" role="listbox" hidden></div>
       </div>
 
       <div id="tx-tags-section" class="field">
@@ -635,7 +874,13 @@
 
       <div class="field-row-2">
         <div class="field">
-          <label class="label-sm field-label" for="tx-date">Date (IST)</label>
+          <div class="field-label-row">
+            <label class="label-sm field-label" for="tx-date">Date (IST)</label>
+            <div class="date-quick-picks">
+              <button type="button" class="date-quick-btn" data-date-pick="today">Today</button>
+              <button type="button" class="date-quick-btn" data-date-pick="yesterday">Yday</button>
+            </div>
+          </div>
           <input id="tx-date" class="input tabular-nums" type="date" required>
         </div>
         <div class="field">
@@ -643,6 +888,8 @@
           <input id="tx-time" class="input tabular-nums" type="time" required>
         </div>
       </div>
+
+      <p id="tx-duplicate-warning" class="banner banner-warning tx-dup-banner" role="status" hidden></p>
 
       <p id="tx-form-error" class="form-error body-sm" role="alert" hidden></p>
 
@@ -682,10 +929,43 @@
           <input id="account-name" class="input" type="text" maxlength="80" placeholder="Enter account name" required>
         </div>
         <div class="field">
+          <label class="label-sm field-label" for="account-kind">Type</label>
+          <select id="account-kind" class="input select-input">
+            <option value="bank">Bank</option>
+            <option value="upi">UPI</option>
+            <option value="cash">Cash</option>
+            <option value="credit">Credit Card</option>
+            <option value="wallet">Wallet</option>
+            <option value="other">Other</option>
+          </select>
+        </div>
+        <div class="field">
           <label class="label-sm field-label" for="account-opening">Opening balance (&#8377;)</label>
           <input id="account-opening" class="input tabular-nums" type="text" inputmode="decimal" placeholder="0" value="0">
           <span class="body-xs text-muted">Use a minus sign (e.g. -5000) for an existing credit card balance.</span>
         </div>
+        <div id="account-reconcile-section" class="reconcile-box" hidden>
+          <div class="reconcile-head">
+            <div>
+              <span class="body-xs text-muted">Current balance</span>
+              <div id="account-current-balance" class="label-lg tabular-nums">&#8377;0</div>
+            </div>
+            <button id="account-reconcile-toggle" type="button" class="btn-outline btn-xs">Adjust balance</button>
+          </div>
+          <div id="account-reconcile-panel" class="reconcile-panel" hidden>
+            <div class="field">
+              <label class="label-sm field-label" for="account-actual-balance">Actual balance (&#8377;)</label>
+              <input id="account-actual-balance" class="input input-sm tabular-nums" type="text" inputmode="decimal" placeholder="Enter current bank balance">
+            </div>
+            <div class="field">
+              <label class="label-sm field-label" for="account-adjust-note">Note</label>
+              <input id="account-adjust-note" class="input input-sm" type="text" maxlength="200" placeholder="Balance adjustment">
+            </div>
+            <p id="account-adjust-preview" class="body-xs text-muted tabular-nums" hidden></p>
+            <button id="account-adjust-btn" type="button" class="btn-primary btn-sm">Log adjustment</button>
+          </div>
+        </div>
+        <p id="account-delete-hint" class="body-xs text-muted modal-delete-hint" hidden></p>
         <p id="account-form-error" class="form-error body-sm" role="alert" hidden></p>
         <div class="modal-actions">
           <button id="account-delete-btn" type="button" class="btn-danger-outline btn-sm" hidden>Delete</button>
@@ -716,6 +996,7 @@
           <label class="label-sm field-label" for="tag-name">Tag name</label>
           <input id="tag-name" class="input" type="text" maxlength="60" placeholder="Enter tag name" required>
         </div>
+        <p id="tag-delete-hint" class="body-xs text-muted modal-delete-hint" hidden></p>
         <p id="tag-form-error" class="form-error body-sm" role="alert" hidden></p>
         <div class="modal-actions">
           <button id="tag-delete-btn" type="button" class="btn-danger-outline btn-sm" hidden>Delete</button>
@@ -751,6 +1032,13 @@
           <input id="budget-limit" class="input tabular-nums" type="text" inputmode="decimal" placeholder="0" required>
           <span id="budget-month-note" class="body-xs text-muted"></span>
         </div>
+        <label class="checkbox-row" for="budget-rollover-toggle">
+          <input id="budget-rollover-toggle" type="checkbox">
+          <span>
+            <span class="label-sm">Roll over unspent amount</span>
+            <span class="body-xs text-muted checkbox-sub">Adds leftover budget from the previous month to this tag's limit.</span>
+          </span>
+        </label>
         <p id="budget-form-error" class="form-error body-sm" role="alert" hidden></p>
         <div class="modal-actions">
           <button id="budget-delete-btn" type="button" class="btn-danger-outline btn-sm" hidden>Delete</button>
@@ -764,9 +1052,136 @@
   </div>
 
   <!-- ====================================================================
-       7. TOAST NOTIFICATION
+       7. RECURRING BILL MODAL (Bills & subscriptions only)
        ==================================================================== -->
-  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+  <div id="bill-modal-backdrop" class="modal-backdrop" hidden>
+    <div class="modal card" role="dialog" aria-modal="true" aria-labelledby="bill-modal-title">
+      <header class="drawer-header">
+        <h2 id="bill-modal-title" class="headline-md">Add recurring bill</h2>
+        <button id="bill-modal-close" type="button" class="icon-circle-btn icon-circle-subtle" aria-label="Close">
+          <svg class="icon-18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M18 6 6 18M6 6l12 12"/>
+          </svg>
+        </button>
+      </header>
+      <form id="bill-form" class="modal-form" novalidate>
+        <div class="segmented" role="group" aria-label="Bill type">
+          <button type="button" class="segmented-btn is-active" data-bill-type="expense">Expense</button>
+          <button type="button" class="segmented-btn" data-bill-type="income">Income</button>
+        </div>
+        <div class="field">
+          <label class="label-sm field-label" for="bill-title">Title</label>
+          <input id="bill-title" class="input" type="text" maxlength="80" placeholder="e.g. Rent, Electricity, Broadband" required>
+        </div>
+        <div class="field-row-2">
+          <div class="field">
+            <label class="label-sm field-label" for="bill-amount">Amount (&#8377;)</label>
+            <input id="bill-amount" class="input tabular-nums" type="text" inputmode="decimal" placeholder="0" required>
+          </div>
+          <div class="field">
+            <label class="label-sm field-label" for="bill-frequency">Repeats</label>
+            <select id="bill-frequency" class="input select-input">
+              <option value="monthly">Monthly</option>
+              <option value="weekly">Weekly</option>
+              <option value="yearly">Yearly</option>
+            </select>
+          </div>
+        </div>
+        <div class="field-row-2">
+          <div class="field">
+            <label class="label-sm field-label" for="bill-account">Account</label>
+            <select id="bill-account" class="input select-input" required></select>
+          </div>
+          <div class="field">
+            <label class="label-sm field-label" for="bill-next-due">Next due (IST)</label>
+            <input id="bill-next-due" class="input tabular-nums" type="date" required>
+          </div>
+        </div>
+        <div class="field">
+          <span class="label-sm field-label">Default mode</span>
+          <div class="segmented segmented-3" role="group" aria-label="Bill payment mode">
+            <button type="button" class="segmented-btn is-active" data-bill-mode="upi">UPI</button>
+            <button type="button" class="segmented-btn" data-bill-mode="cash">Cash</button>
+            <button type="button" class="segmented-btn" data-bill-mode="card">Card</button>
+          </div>
+        </div>
+        <div class="field">
+          <div class="field-label-row">
+            <span class="label-sm field-label">Tags (optional)</span>
+            <span class="body-xs text-muted">First picked is main</span>
+          </div>
+          <div id="bill-tag-chips" class="chip-grid"></div>
+        </div>
+        <div class="settings-row-split">
+          <span class="body-sm">Active (show reminder when due)</span>
+          <label class="switch switch-sm" aria-label="Toggle bill active">
+            <input id="bill-active-toggle" type="checkbox" checked>
+            <span class="switch-track"></span>
+          </label>
+        </div>
+        <p id="bill-form-error" class="form-error body-sm" role="alert" hidden></p>
+        <div class="modal-actions">
+          <button id="bill-delete-btn" type="button" class="btn-danger-outline btn-sm" hidden>Delete</button>
+          <div class="modal-actions-right">
+            <button id="bill-cancel-btn" type="button" class="btn-outline btn-sm">Cancel</button>
+            <button id="bill-save-btn" type="submit" class="btn-primary btn-sm">Save bill</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ====================================================================
+       8. GLOBAL SEARCH & QUICK ACTIONS (Ctrl+K)
+       ==================================================================== -->
+  <div id="cmdk-backdrop" class="modal-backdrop cmdk-backdrop" hidden>
+    <div class="modal card cmdk-modal" role="dialog" aria-modal="true" aria-label="Search and quick actions">
+      <div class="cmdk-input-row">
+        <svg class="icon-18 text-muted" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="11" cy="11" r="8"/>
+          <path d="m21 21-4.3-4.3"/>
+        </svg>
+        <input id="cmdk-input" class="cmdk-input" type="search" autocomplete="off" placeholder="Search all transactions or jump to an action...">
+        <button id="cmdk-close" type="button" class="kbd cmdk-esc" aria-label="Close">Esc</button>
+      </div>
+      <div id="cmdk-results" class="cmdk-results" role="listbox"></div>
+    </div>
+  </div>
+
+  <!-- ====================================================================
+       9. KEYBOARD SHORTCUTS LEGEND (?)
+       ==================================================================== -->
+  <div id="shortcuts-modal-backdrop" class="modal-backdrop" hidden>
+    <div class="modal card" role="dialog" aria-modal="true" aria-labelledby="shortcuts-modal-title">
+      <header class="drawer-header">
+        <h2 id="shortcuts-modal-title" class="headline-md">Keyboard shortcuts</h2>
+        <button id="shortcuts-modal-close" type="button" class="icon-circle-btn icon-circle-subtle" aria-label="Close">
+          <svg class="icon-18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M18 6 6 18M6 6l12 12"/>
+          </svg>
+        </button>
+      </header>
+      <div class="shortcuts-list">
+        <div class="shortcut-row"><span>Add transaction</span><kbd class="kbd">N</kbd></div>
+        <div class="shortcut-row"><span>Global search &amp; commands</span><span class="shortcut-keys"><kbd class="kbd">Ctrl</kbd><kbd class="kbd">K</kbd></span></div>
+        <div class="shortcut-row"><span>Focus Month search</span><kbd class="kbd">/</kbd></div>
+        <div class="shortcut-row"><span>Previous / next period</span><span class="shortcut-keys"><kbd class="kbd">[</kbd><kbd class="kbd">]</kbd></span></div>
+        <div class="shortcut-row"><span>Switch tabs (Today &ndash; Settings)</span><span class="shortcut-keys"><kbd class="kbd">1</kbd><kbd class="kbd">4</kbd></span></div>
+        <div class="shortcut-row"><span>Hide / show amounts</span><kbd class="kbd">P</kbd></div>
+        <div class="shortcut-row"><span>Save inside Add/Edit drawer</span><span class="shortcut-keys"><kbd class="kbd">Ctrl</kbd><kbd class="kbd">&#8629;</kbd></span></div>
+        <div class="shortcut-row"><span>Show this legend</span><kbd class="kbd">?</kbd></div>
+        <div class="shortcut-row"><span>Close dialog or drawer</span><kbd class="kbd">Esc</kbd></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ====================================================================
+       10. TOAST NOTIFICATION
+       ==================================================================== -->
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden>
+    <span id="toast-text"></span>
+    <button id="toast-action-btn" type="button" class="toast-action-btn" hidden></button>
+  </div>
 
   <script src="js/format.js"></script>
   <script src="js/store.js"></script>

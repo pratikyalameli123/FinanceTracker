@@ -116,17 +116,15 @@ financetracker/
 4. **Step 4 (done):** PWA `manifest.webmanifest`, local PNG/SVG icons (`icon-192`, `icon-512`, `icon-maskable-512`, `apple-touch-icon`, `icon.svg`), Service Worker (`sw.js`) app-shell caching (never intercepts Supabase), dynamic `theme-color`, `keepalive` push flush on backgrounding, persistent storage request, and retryable sync-error banner.
 5. **Step 5 (done):** In-app reminder & 1st-of-month summary banners (`js/notifications.js`) and editable 5 daily IST reminder slots (`09:00`, `13:00`, `16:00`, `19:00`, `21:30`). Web Push, Edge Function, and `pg_cron` removed per user request.
 
-## 8. Future Feature Ideas (Post-Step 5 Backlog)
+## 8. Shipped Post-Step 5 Updates & Optional Next Steps
 
-High-impact additions worth considering later without complicating the calm core:
+**Shipped (no Supabase schema changes required):**
+- Clickable account balances (Today → Month account filter) and clickable payment-mode / tag filters in Month view, plus transaction **Type** filter and search across notes, accounts, payment modes, and all tags.
+- **Year / Indian FY (`Apr–Mar`) trends view** with 12-month Income vs. Expense bars, Y-axis gridlines, tap/hover readouts, savings rate %, and Year CSV export.
+- **Month spending calendar heatmap** toggle (`Bars | Heatmap`), daily chart axis/gridlines/tap readout, and month-over-month delta badges.
+- **Today pacing:** 30-day daily average and safe-to-spend daily budget pace bar, sticky day headers, muted tag dots, account kind icons, and desktop hover quick-repeat.
+- **Recurring bills** (rent, utilities, broadband, subscriptions — Log / Edit / Skip with Undo) and **Budget rollover + 80% warning**, stored locally in IndexedDB `meta` and included in JSON backup export/restore.
+- **Balance reconciliation** (`Adjust balance` inside Edit account), **Undo toast on delete**, **Privacy mask toggle** (`₹•••••`), **Quick-add PWA shortcut** (`./?action=add`), **Sync queue inspector** (Retry / Discard), **Filtered & date-range CSV export**, **History auto-suggest**, **Inline math in Amount**, **Date quick-picks**, **Last-used account/mode defaults**, **Duplicate-entry warning**, **Reorder accounts & tags** (`sort_order`), **Collapsible Settings accordions**, **Global search (`Ctrl+K`)**, and expanded keyboard shortcuts (`/` `[` `]` `1–4` `P` `?` `Ctrl+Enter`).
 
-- **Payment mode & account filters in Month view:** Filter expenses by `UPI` / `Cash` / `Card` or a single account, and show a subtle payment-mode split.
-- **Recurring entries (rent, SIP, subscriptions):** Monthly/weekly templates that suggest one-tap logging (instead of silent auto-posting, keeping balances honest).
-- **Year / custom range overview:** 12-month bar chart of income vs. expenses + savings rate (rendered with pure local SVG/CSS, zero chart libraries).
-- **Budget rollover & smart pacing:** Optional rollover of unspent budget + "₹X/day left this month" pacing hint on budget cards.
-- **Savings goals / earmarks:** Track target amounts (emergency fund, trip, gadget) alongside total account balance.
-- **Quick-log templates & repeat entry:** One-tap "Repeat" inside Edit Transaction for frequent spends.
-- **Full JSON backup & import:** Restore/export all `finance_` records (accounts, tags, budgets, transactions) in addition to CSV.
-- **Quick Add launcher URL:** `?action=add` manifest shortcut for long-press quick logging on Android / iOS Shortcuts.
-- **Install app prompt (in Settings):** Subtle "Install Paisawise" row using `beforeinstallprompt` on Android/desktop Chrome.
-- **App-wide offline queue inspector:** Small expandable drawer in Settings → Sync listing each pending/failed outbox item with per-item Retry/Discard (handy if a duplicate conflict ever happens offline).
+**Optional future step (requires Supabase SQL migration):**
+- Move local **Recurring bills** and **Budget rollover** settings from IndexedDB `meta` into `finance_` tables for cross-device sync.
