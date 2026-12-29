@@ -16,24 +16,26 @@
   var PRIVACY_KEY = 'finance.privacy';
   var CHART_MODE_KEY = 'finance.chartMode';
   var activePage = 'today';
-  var selectedMonth = F.istNowParts().month;
-  var monthTagFilter = 'all'; // 'all' | '__untagged__' | tagId
-  var monthTypeFilter = 'all'; // 'all' | 'expense' | 'income' | 'transfer'
-  var monthAccountFilter = 'all'; // 'all' | accountId
-  var monthModeFilter = 'all'; // 'all' | 'upi' | 'card' | 'cash'
-  var monthChartMode = 'bars'; // 'bars' | 'heatmap'
-  var monthSearchQuery = '';
-  var periodViewMode = 'month'; // 'month' | 'year'
-  var yearBasis = 'calendar'; // 'calendar' | 'fy'
-  var selectedYear = F.istNowParts().year;
-  var selectedFyStart = F.getFiscalYearStart(F.istNowParts().month);
-  var cachedMonthSummary = null;
-  var cachedYearSummary = null;
-  var selectedDailyDate = '';
-  var hoveredDailyDate = '';
-  var selectedYearBarMonth = '';
-  var hoveredYearBarMonth = '';
-  var tagsReorderMode = false;
+  var view = {
+    selectedMonth: F.istNowParts().month,
+    monthTagFilter: 'all', // 'all' | '__untagged__' | tagId
+    monthTypeFilter: 'all', // 'all' | 'expense' | 'income' | 'transfer'
+    monthAccountFilter: 'all', // 'all' | accountId
+    monthModeFilter: 'all', // 'all' | 'upi' | 'card' | 'cash'
+    monthChartMode: 'bars', // 'bars' | 'heatmap'
+    monthSearchQuery: '',
+    periodViewMode: 'month', // 'month' | 'year'
+    yearBasis: 'calendar', // 'calendar' | 'fy'
+    selectedYear: F.istNowParts().year,
+    selectedFyStart: F.getFiscalYearStart(F.istNowParts().month),
+    cachedMonthSummary: null,
+    cachedYearSummary: null,
+    selectedDailyDate: '',
+    hoveredDailyDate: '',
+    selectedYearBarMonth: '',
+    hoveredYearBarMonth: '',
+    tagsReorderMode: false,
+  };
   var cmdkItems = [];
   var cmdkActiveIdx = 0;
   var monthSearchTimer = null;
@@ -47,7 +49,7 @@
   var pendingQuickAdd = false;
 
   try {
-    monthChartMode = localStorage.getItem(CHART_MODE_KEY) === 'heatmap' ? 'heatmap' : 'bars';
+    view.monthChartMode = localStorage.getItem(CHART_MODE_KEY) === 'heatmap' ? 'heatmap' : 'bars';
   } catch (e) {}
 
   try {
@@ -401,18 +403,44 @@
      Navigation & Auth Gate
      ------------------------------------------------------------------------ */
 
-  function showAuthView(signedIn) {
+  function showAuthView(signedIn, hasPreview) {
     el('view-login').hidden = signedIn;
     el('app-shell').hidden = !signedIn;
     if (signedIn) {
       var session = Sync.getSession();
       el('settings-email-label').textContent = session ? 'Signed in as ' + session.user.email : '';
       el('settings-session-note').textContent = session ? session.user.email : 'Signed in';
-      renderAll();
+      if (hasPreview) {
+        renderBalances(L.getActiveAccounts(S));
+        renderSyncStatus(Sync.getStatus());
+      } else {
+        renderAll();
+      }
     }
   }
 
-  function navigate(page) {
+  var reports, renderSettings;
+  var navigationId = 0;
+
+  async function navigate(page) {
+    // Leave the current page usable during the first load. A later click wins.
+    var id = ++navigationId;
+    try {
+      if (page === 'month' && !reports) {
+        var monthModule = await import('./reports.js');
+        reports = monthModule.createReports({ F, S, L, view, el, renderTransactionRow });
+      } else if (page === 'settings' && !renderSettings) {
+        var settingsModule = await import('./settings.js');
+        renderSettings = settingsModule.createSettings({
+          F, S, L, view, el, Notif, getRecurringBills, renderSyncQueue, renderNotificationSettings
+        });
+      }
+    } catch (err) {
+      console.error(err);
+      if (id === navigationId) showToast('Could not load this page. Reload and try again.');
+      return;
+    }
+    if (id !== navigationId) return;
     activePage = page;
     var pages = document.querySelectorAll('.page');
     for (var i = 0; i < pages.length; i++) {
@@ -427,7 +455,7 @@
       fab.classList.toggle('is-hidden-on-page', page === 'settings');
     }
     if (page === 'today') renderToday();
-    else if (page === 'month') renderMonth();
+    else if (page === 'month') reports.renderMonth();
     else if (page === 'budgets') renderBudgets();
     else if (page === 'settings') renderSettings();
   }
@@ -500,7 +528,44 @@
       + '</div>';
   }
 
-  function renderToday() {
+  function renderBalances(accounts) {
+    var balCard = el('today-balances-card');
+    var balList = el('today-balances-list');
+    if (accounts.length === 0) {
+      balCard.hidden = true;
+      balList.innerHTML = '';
+    } else {
+      var balanceMap = L.computeAllAccountBalances(S);
+      balCard.hidden = false;
+      var totalPaise = 0;
+      var rowsHtml = accounts.map(function (a) {
+        var bal = balanceMap.has(a.id) ? balanceMap.get(a.id) : 0;
+        totalPaise += bal;
+        return '<li>'
+          + '<button type="button" class="breakdown-item breakdown-item-btn" data-jump-account="' + F.escapeHtml(a.id) + '">'
+          + '<span class="breakdown-item-name">' + F.accountKindIcon(a.kind) + F.escapeHtml(a.name) + '</span>'
+          + '<span class="breakdown-item-right">'
+          + '<span class="breakdown-item-amount tabular-nums' + (bal < 0 && !F.isPrivacyMode() ? ' text-danger' : '') + '">'
+          + F.escapeHtml(F.formatDisplay(bal))
+          + '</span>'
+          + '<svg class="icon-14 text-muted" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>'
+          + '</span>'
+          + '</button>'
+          + '</li>';
+      }).join('');
+      if (accounts.length > 1) {
+        rowsHtml += '<li class="breakdown-item breakdown-item-total">'
+          + '<span class="breakdown-item-name">Total</span>'
+          + '<span class="breakdown-item-amount tabular-nums' + (totalPaise < 0 && !F.isPrivacyMode() ? ' text-danger' : '') + '">'
+          + F.escapeHtml(F.formatDisplay(totalPaise))
+          + '</span>'
+          + '</li>';
+      }
+      balList.innerHTML = rowsHtml;
+    }
+  }
+
+  function renderToday(preview) {
     var todayStr = F.istNowParts().date;
     el('today-date-label').textContent = F.formatFullDate(todayStr);
 
@@ -577,40 +642,7 @@
     }
 
     var accounts = L.getActiveAccounts(S);
-    var balCard = el('today-balances-card');
-    var balList = el('today-balances-list');
-    if (accounts.length === 0) {
-      balCard.hidden = true;
-      balList.innerHTML = '';
-    } else {
-      var balanceMap = L.computeAllAccountBalances(S);
-      balCard.hidden = false;
-      var totalPaise = 0;
-      var rowsHtml = accounts.map(function (a) {
-        var bal = balanceMap.has(a.id) ? balanceMap.get(a.id) : 0;
-        totalPaise += bal;
-        return '<li>'
-          + '<button type="button" class="breakdown-item breakdown-item-btn" data-jump-account="' + F.escapeHtml(a.id) + '">'
-          + '<span class="breakdown-item-name">' + F.accountKindIcon(a.kind) + F.escapeHtml(a.name) + '</span>'
-          + '<span class="breakdown-item-right">'
-          + '<span class="breakdown-item-amount tabular-nums' + (bal < 0 && !F.isPrivacyMode() ? ' text-danger' : '') + '">'
-          + F.escapeHtml(F.formatDisplay(bal))
-          + '</span>'
-          + '<svg class="icon-14 text-muted" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>'
-          + '</span>'
-          + '</button>'
-          + '</li>';
-      }).join('');
-      if (accounts.length > 1) {
-        rowsHtml += '<li class="breakdown-item breakdown-item-total">'
-          + '<span class="breakdown-item-name">Total</span>'
-          + '<span class="breakdown-item-amount tabular-nums' + (totalPaise < 0 && !F.isPrivacyMode() ? ' text-danger' : '') + '">'
-          + F.escapeHtml(F.formatDisplay(totalPaise))
-          + '</span>'
-          + '</li>';
-      }
-      balList.innerHTML = rowsHtml;
-    }
+    if (!preview) renderBalances(accounts);
 
     // Due recurring bills card (calm one-tap logging)
     var dueCard = el('today-bills-due-card');
@@ -657,9 +689,9 @@
     }
 
     var container = el('today-tx-container');
-    var allActive = L.getActiveTransactions(S).slice().sort(L.sortTransactionsDesc);
+    var recent = L.getRecentTransactions(S, 50);
 
-    if (allActive.length === 0) {
+    if (recent.rows.length === 0) {
       if (accounts.length === 0) {
         container.innerHTML = '<div class="card empty-state-card">'
           + '<p class="title-md">Set up your first account</p>'
@@ -676,10 +708,8 @@
       return;
     }
 
-    var RECENT_LIMIT = 50;
-    var recent = allActive.slice(0, RECENT_LIMIT);
-    var hasMore = allActive.length > RECENT_LIMIT;
-    var groups = L.groupTransactionsByDay(recent);
+    var hasMore = recent.hasMore;
+    var groups = L.groupTransactionsByDay(recent.rows);
 
     var html = '';
     if (summary.transactions.length === 0) {
@@ -714,589 +744,10 @@
     container.innerHTML = html;
   }
 
-  /* ------------------------------------------------------------------------
-     Render: Month & Year / Indian FY View
-     ------------------------------------------------------------------------ */
-
-  function syncPeriodViewUI() {
-    var isYear = periodViewMode === 'year';
-    el('month-period-switcher').hidden = isYear;
-    el('year-period-switcher').hidden = !isYear;
-    el('month-view-container').hidden = isYear;
-    el('year-view-container').hidden = !isYear;
-    var viewBtns = document.querySelectorAll('[data-period-view]');
-    for (var i = 0; i < viewBtns.length; i++) {
-      viewBtns[i].classList.toggle('is-active', viewBtns[i].getAttribute('data-period-view') === periodViewMode);
-    }
-    var basisBtns = document.querySelectorAll('[data-year-basis]');
-    for (var j = 0; j < basisBtns.length; j++) {
-      basisBtns[j].classList.toggle('is-active', basisBtns[j].getAttribute('data-year-basis') === yearBasis);
-    }
-  }
-
-  function getFilteredMonthTransactions(summary) {
-    if (!summary) return [];
-    var q = String(monthSearchQuery || '').trim().toLowerCase();
-    return summary.transactions.filter(function (tx) {
-      if (monthTypeFilter !== 'all' && tx.type !== monthTypeFilter) {
-        return false;
-      }
-      if (monthTagFilter !== 'all') {
-        if (tx.type === 'transfer') return false;
-        var main = L.getMainTag(S, tx.id);
-        var txKey = main ? main.tagId : '__untagged__';
-        if (txKey !== monthTagFilter) return false;
-      }
-      if (monthAccountFilter !== 'all') {
-        if (tx.account_id !== monthAccountFilter && tx.to_account_id !== monthAccountFilter) {
-          return false;
-        }
-      }
-      if (monthModeFilter !== 'all') {
-        if (tx.type === 'transfer') return false;
-        var txMode = (tx.payment_mode === 'cash' || tx.payment_mode === 'card') ? tx.payment_mode : 'upi';
-        if (txMode !== monthModeFilter) return false;
-      }
-      if (q) {
-        var acct = S.getById('finance_accounts', tx.account_id);
-        var toAcct = tx.to_account_id ? S.getById('finance_accounts', tx.to_account_id) : null;
-        var tags = L.getTransactionTags(S, tx.id).map(function (t) { return t.name; }).join(' ');
-        var haystack = [
-          tx.description || '',
-          acct ? acct.name : '',
-          toAcct ? toAcct.name : '',
-          tx.type || '',
-          tx.type === 'transfer' ? '' : F.paymentModeLabel(tx.payment_mode || 'upi'),
-          tags
-        ].join(' ').toLowerCase();
-        if (haystack.indexOf(q) === -1) return false;
-      }
-      return true;
-    });
-  }
-
-  function hasActiveMonthFilters() {
-    return monthTagFilter !== 'all'
-      || monthTypeFilter !== 'all'
-      || monthAccountFilter !== 'all'
-      || monthModeFilter !== 'all'
-      || Boolean(String(monthSearchQuery || '').trim());
-  }
-
-  function syncModeFilterUI() {
-    var modeSel = el('month-mode-filter');
-    if (modeSel) modeSel.value = monthModeFilter;
-    var typeSel = el('month-type-filter');
-    if (typeSel) typeSel.value = monthTypeFilter;
-    var modeBtns = document.querySelectorAll('#month-mode-list [data-month-mode]');
-    for (var i = 0; i < modeBtns.length; i++) {
-      var active = modeBtns[i].getAttribute('data-month-mode') === monthModeFilter;
-      modeBtns[i].classList.toggle('is-active', active);
-      modeBtns[i].setAttribute('aria-pressed', active ? 'true' : 'false');
-    }
-    var tagBars = document.querySelectorAll('#month-by-tag-list [data-month-tag-bar]');
-    for (var j = 0; j < tagBars.length; j++) {
-      var tActive = tagBars[j].getAttribute('data-month-tag-bar') === monthTagFilter;
-      tagBars[j].classList.toggle('is-active', tActive);
-      tagBars[j].setAttribute('aria-pressed', tActive ? 'true' : 'false');
-    }
-    var chartBtns = document.querySelectorAll('#month-chart-mode-toggle [data-chart-mode]');
-    for (var c = 0; c < chartBtns.length; c++) {
-      chartBtns[c].classList.toggle('is-active', chartBtns[c].getAttribute('data-chart-mode') === monthChartMode);
-    }
-  }
-
-  function renderDailyReadout(dateStr) {
-    var readout = el('month-daily-readout');
-    if (!readout || !cachedMonthSummary) return;
-    var nowParts = F.istNowParts();
-    var target = dateStr
-      ? cachedMonthSummary.dailySeries.find(function (p) { return p.date === dateStr; })
-      : null;
-    if (!target) {
-      readout.textContent = monthChartMode === 'heatmap' ? 'Tap a day to inspect spend' : 'Hover or tap a bar to inspect';
-      return;
-    }
-    readout.textContent = F.formatShortDayHeading(target.date, nowParts.date) + ' \u00B7 ' + F.formatDisplay(target.expensePaise);
-  }
-
-  function renderYearChartReadout(monthKey) {
-    var readout = el('year-chart-readout');
-    if (!readout || !cachedYearSummary) return;
-    var pt = monthKey
-      ? cachedYearSummary.months.find(function (m) { return m.month === monthKey; })
-      : null;
-    if (!pt) {
-      readout.innerHTML = '<span>Tap or hover a month to inspect</span>';
-      return;
-    }
-    var rateStr = pt.savingsRatePct === null ? '\u2014' : (pt.savingsRatePct + '%');
-    readout.innerHTML = '<span><strong>' + F.escapeHtml(F.formatShortMonthYear(pt.month)) + '</strong>'
-      + ' \u00B7 In ' + F.escapeHtml(F.formatDisplay(pt.incomePaise))
-      + ' \u00B7 Spent ' + F.escapeHtml(F.formatDisplay(pt.expensePaise))
-      + ' \u00B7 Rate ' + F.escapeHtml(rateStr) + '</span>'
-      + '<button type="button" class="btn-text-accent btn-xs" data-open-month="' + F.escapeHtml(pt.month) + '">Open</button>';
-  }
-
-  function renderMonthList(summary) {
-    if (!summary) return;
-    var todayStr = F.istNowParts().date;
-    var filtered = getFilteredMonthTransactions(summary);
-    var filtersActive = hasActiveMonthFilters();
-
-    var countEl = el('month-filter-count');
-    var clearBtn = el('month-clear-filters-btn');
-    if (countEl) {
-      if (summary.transactions.length === 0) {
-        countEl.textContent = '';
-      } else if (filtersActive) {
-        var filterTags = ['Showing ' + filtered.length + ' of ' + summary.transactions.length];
-        if (monthTagFilter !== 'all') {
-          var activeTagObj = monthTagFilter === '__untagged__' ? null : S.getById('finance_tags', monthTagFilter);
-          filterTags.push('Tag: ' + (monthTagFilter === '__untagged__' ? 'Untagged' : (activeTagObj ? activeTagObj.name : 'tag')));
-        }
-        if (monthTypeFilter !== 'all') {
-          filterTags.push('Type: ' + monthTypeFilter.charAt(0).toUpperCase() + monthTypeFilter.slice(1));
-        }
-        if (monthModeFilter !== 'all') {
-          filterTags.push('Mode: ' + F.paymentModeLabel(monthModeFilter));
-        }
-        countEl.textContent = filterTags.join(' \u00B7 ');
-      } else {
-        countEl.textContent = summary.transactions.length + (summary.transactions.length === 1 ? ' entry' : ' entries');
-      }
-    }
-    if (clearBtn) clearBtn.hidden = !filtersActive;
-    syncModeFilterUI();
-
-    var container = el('month-tx-container');
-    if (summary.transactions.length === 0) {
-      container.innerHTML = '<div class="card empty-state-card">'
-        + '<p class="title-md">No transactions in ' + F.escapeHtml(F.formatMonthLabel(selectedMonth)) + '</p>'
-        + '<p class="body-sm text-muted">Switch months or tap Add transaction to record an entry.</p>'
-        + '</div>';
-      return;
-    }
-
-    if (filtered.length === 0) {
-      container.innerHTML = '<div class="card empty-state-card">'
-        + '<p class="title-md">No matching entries</p>'
-        + '<p class="body-sm text-muted">Try clearing the active filters or search term.</p>'
-        + '</div>';
-      return;
-    }
-
-    var groups = L.groupTransactionsByDay(filtered);
-    container.innerHTML = groups.map(function (g) {
-      var headRight = g.expensePaise > 0
-        ? F.formatDisplay(g.expensePaise)
-        : (g.incomePaise > 0 ? (F.isPrivacyMode() ? F.formatDisplay(g.incomePaise) : '+' + F.formatPaise(g.incomePaise)) : '');
-      return '<div class="day-group">'
-        + '<div class="day-group-head">'
-        + '<span>' + F.escapeHtml(F.formatShortDayHeading(g.date, todayStr)) + '</span>'
-        + (headRight ? '<span class="tabular-nums">' + F.escapeHtml(headRight) + '</span>' : '')
-        + '</div>'
-        + '<div class="card tx-list-card">'
-        + g.transactions.map(renderTransactionRow).join('')
-        + '</div>'
-        + '</div>';
-    }).join('');
-  }
-
-  function renderYear() {
-    syncPeriodViewUI();
-    var monthsList = yearBasis === 'fy'
-      ? F.getMonthsForFiscalYear(selectedFyStart)
-      : F.getMonthsForYear(selectedYear);
-    var heading = yearBasis === 'fy'
-      ? F.formatFiscalYearLabel(selectedFyStart)
-      : String(selectedYear);
-    el('year-heading-label').textContent = heading;
-
-    var pSum = L.summarizePeriod(S, monthsList, F);
-    cachedYearSummary = pSum;
-    el('year-income-total').textContent = F.formatDisplay(pSum.totalIncomePaise);
-    el('year-expense-total').textContent = F.formatDisplay(pSum.totalExpensePaise);
-
-    var netStrip = el('year-net-strip');
-    if (pSum.totalIncomePaise > 0 || pSum.totalExpensePaise > 0 || pSum.totalTransferPaise > 0) {
-      netStrip.hidden = false;
-      var netClass = !F.isPrivacyMode()
-        ? (pSum.totalNetPaise > 0 ? 'is-positive' : (pSum.totalNetPaise < 0 ? 'is-negative' : ''))
-        : '';
-      var rows = [
-        '<div class="stat-highlight-row">'
-        + '<span class="stat-highlight-label">Net</span>'
-        + '<span class="stat-highlight-val tabular-nums ' + netClass + '">'
-        + '<span class="stat-highlight-amt">' + F.escapeHtml(F.formatDisplay(pSum.totalNetPaise, { showPlus: true })) + '</span>'
-        + '</span></div>',
-        '<div class="stat-highlight-row">'
-        + '<span class="stat-highlight-label">Savings rate</span>'
-        + '<span class="stat-highlight-val tabular-nums">'
-        + '<span class="stat-highlight-amt">' + (pSum.overallSavingsRatePct === null ? '\u2014' : (pSum.overallSavingsRatePct + '%')) + '</span>'
-        + '</span></div>',
-        '<div class="stat-highlight-row">'
-        + '<span class="stat-highlight-label">Avg monthly spend</span>'
-        + '<span class="stat-highlight-val tabular-nums">'
-        + '<span class="stat-highlight-amt">' + F.escapeHtml(F.formatDisplay(pSum.avgMonthlySpendPaise)) + '</span>'
-        + '</span></div>'
-      ];
-      if (pSum.highestSpendMonth) {
-        rows.push(
-          '<div class="stat-highlight-row">'
-          + '<span class="stat-highlight-label">Highest spend</span>'
-          + '<span class="stat-highlight-val tabular-nums">'
-          + '<span class="stat-highlight-name">' + F.escapeHtml(F.formatShortMonthYear(pSum.highestSpendMonth.month)) + '</span>'
-          + '<span class="stat-highlight-amt">\u00B7 ' + F.escapeHtml(F.formatDisplay(pSum.highestSpendMonth.expensePaise)) + '</span>'
-          + '</span></div>'
-        );
-      }
-      if (pSum.bestSavingMonth) {
-        rows.push(
-          '<div class="stat-highlight-row">'
-          + '<span class="stat-highlight-label">Best net month</span>'
-          + '<span class="stat-highlight-val tabular-nums">'
-          + '<span class="stat-highlight-name">' + F.escapeHtml(F.formatShortMonthYear(pSum.bestSavingMonth.month)) + '</span>'
-          + '<span class="stat-highlight-amt">\u00B7 ' + F.escapeHtml(F.formatDisplay(pSum.bestSavingMonth.netPaise, { showPlus: true })) + '</span>'
-          + '</span></div>'
-        );
-      }
-      netStrip.innerHTML = rows.join('');
-    } else {
-      netStrip.hidden = true;
-      netStrip.innerHTML = '';
-    }
-
-    var modeCard = el('year-mode-card');
-    var modeList = el('year-mode-list');
-    if (pSum.totalExpensePaise === 0) {
-      modeCard.hidden = true;
-      modeList.innerHTML = '';
-    } else {
-      modeCard.hidden = false;
-      var yModes = ['upi', 'card', 'cash'].map(function (k) {
-        var amt = pSum.byPaymentMode[k] || 0;
-        var pct = Math.round((amt / pSum.totalExpensePaise) * 100);
-        return { label: F.paymentModeLabel(k), amt: amt, pct: pct };
-      }).filter(function (m) { return m.amt > 0; })
-        .sort(function (a, b) { return b.amt - a.amt; });
-      modeList.innerHTML = yModes.map(function (m) {
-        return '<div class="progress-row">'
-          + '<div class="progress-row-head"><span class="progress-row-name">' + F.escapeHtml(m.label) + '</span>'
-          + '<span class="progress-row-val tabular-nums">' + m.pct + '% \u00B7 ' + F.escapeHtml(F.formatDisplay(m.amt)) + '</span></div>'
-          + '<div class="progress-track"><div class="progress-fill" style="width:' + Math.min(100, m.pct) + '%"></div></div>'
-          + '</div>';
-      }).join('');
-    }
-
-    var tagCard = el('year-by-tag-card');
-    var tagList = el('year-by-tag-list');
-    if (pSum.spendingByTag.length === 0) {
-      tagCard.hidden = true;
-      tagList.innerHTML = '';
-    } else {
-      tagCard.hidden = false;
-      tagList.innerHTML = pSum.spendingByTag.slice(0, 8).map(function (row) {
-        return '<div class="progress-row">'
-          + '<div class="progress-row-head"><span class="progress-row-name"><span class="tag-dot" style="background:' + F.getTagColor(row.name) + '" aria-hidden="true"></span>' + F.escapeHtml(row.name) + '</span>'
-          + '<span class="progress-row-val tabular-nums">' + row.pct + '% \u00B7 ' + F.escapeHtml(F.formatDisplay(row.amountPaise)) + '</span></div>'
-          + '<div class="progress-track"><div class="progress-fill" style="width:' + Math.min(100, row.pct) + '%"></div></div>'
-          + '</div>';
-      }).join('');
-    }
-
-    var maxBar = 0;
-    pSum.months.forEach(function (pt) {
-      if (pt.incomePaise > maxBar) maxBar = pt.incomePaise;
-      if (pt.expensePaise > maxBar) maxBar = pt.expensePaise;
-    });
-    var axisMax = maxBar > 0 ? maxBar : 0;
-    var yAxis = el('year-chart-axis');
-    if (yAxis) {
-      yAxis.innerHTML = '<span>' + F.escapeHtml(F.formatCompactAxis(axisMax)) + '</span>'
-        + '<span>' + F.escapeHtml(F.formatCompactAxis(Math.round(axisMax / 2))) + '</span>'
-        + '<span>' + F.escapeHtml(F.formatCompactAxis(0)) + '</span>';
-    }
-    var safeMaxBar = Math.max(maxBar, 1);
-    var curMonthStr = F.istNowParts().month;
-    el('year-bar-chart').innerHTML = pSum.months.map(function (pt) {
-      var incH = pt.incomePaise > 0 ? Math.max(4, Math.round((pt.incomePaise / safeMaxBar) * 100)) : 2;
-      var expH = pt.expensePaise > 0 ? Math.max(4, Math.round((pt.expensePaise / safeMaxBar) * 100)) : 2;
-      return '<button type="button" class="year-bar-col'
-        + (pt.month === curMonthStr ? ' is-current' : '')
-        + (pt.month === selectedYearBarMonth ? ' is-selected' : '') + '"'
-        + ' data-inspect-month="' + F.escapeHtml(pt.month) + '" aria-label="' + F.escapeHtml(F.formatMonthLabel(pt.month)) + '">'
-        + '<span class="year-bar-pair">'
-        + '<span class="year-bar is-income' + (pt.incomePaise > 0 ? '' : ' is-empty') + '" style="height:' + incH + '%"></span>'
-        + '<span class="year-bar is-expense' + (pt.expensePaise > 0 ? '' : ' is-empty') + '" style="height:' + expH + '%"></span>'
-        + '</span>'
-        + '<span class="year-bar-label">' + F.escapeHtml(pt.shortLabel) + '</span>'
-        + '</button>';
-    }).join('');
-    renderYearChartReadout(selectedYearBarMonth && pSum.months.some(function (m) { return m.month === selectedYearBarMonth; }) ? selectedYearBarMonth : '');
-
-    el('year-months-list').innerHTML = pSum.months.map(function (pt) {
-      var rateStr = pt.savingsRatePct === null ? '\u2014' : (pt.savingsRatePct + '%');
-      var rateClass = '';
-      if (pt.savingsRatePct !== null) {
-        rateClass = pt.savingsRatePct >= 20 ? 'text-accent' : (pt.savingsRatePct < 0 ? 'text-danger' : '');
-      }
-      return '<button type="button" class="year-month-row' + (pt.txCount === 0 ? ' is-empty' : '') + '" data-open-month="' + F.escapeHtml(pt.month) + '">'
-        + '<span class="year-month-name">' + F.escapeHtml(F.formatShortMonthYear(pt.month)) + '</span>'
-        + '<span class="year-month-nums tabular-nums">'
-        + '<span class="text-accent">' + F.escapeHtml(F.formatDisplay(pt.incomePaise)) + '</span>'
-        + '<span>' + F.escapeHtml(F.formatDisplay(pt.expensePaise)) + '</span>'
-        + '</span>'
-        + '<span class="year-month-rate tabular-nums ' + rateClass + '">' + F.escapeHtml(rateStr) + '</span>'
-        + '</button>';
-    }).join('');
-  }
-
-  function renderMonth() {
-    syncPeriodViewUI();
-    if (periodViewMode === 'year') {
-      renderYear();
-      return;
-    }
-
-    el('month-heading-label').textContent = F.formatMonthLabel(selectedMonth);
-
-    var summary = L.summarizeMonth(S, selectedMonth);
-    cachedMonthSummary = summary;
-    var mom = L.computeMonthOverMonthDeltas(S, selectedMonth, F, summary);
-    el('month-income-total').textContent = F.formatDisplay(summary.incomePaise);
-    el('month-expense-total').textContent = F.formatDisplay(summary.expensePaise);
-
-    var deltaChip = el('month-expense-delta');
-    if (deltaChip) {
-      if (mom.expensePct === null || summary.expensePaise === 0) {
-        deltaChip.hidden = true;
-      } else {
-        var dArrow = mom.expensePct > 0 ? '\u2191 ' : (mom.expensePct < 0 ? '\u2193 ' : '');
-        deltaChip.hidden = false;
-        deltaChip.textContent = dArrow + Math.abs(mom.expensePct) + '% vs ' + F.formatShortMonth(mom.prevMonth);
-        deltaChip.className = 'delta-chip tabular-nums' + (mom.expensePct > 0 ? ' is-up' : (mom.expensePct < 0 ? ' is-down' : ''));
-      }
-    }
-
-    var netStrip = el('month-net-strip');
-    if (summary.incomePaise > 0 || summary.expensePaise > 0 || summary.transferPaise > 0) {
-      netStrip.hidden = false;
-      var netClass = !F.isPrivacyMode()
-        ? (summary.netPaise > 0 ? 'is-positive' : (summary.netPaise < 0 ? 'is-negative' : ''))
-        : '';
-      var rows = [
-        '<div class="stat-highlight-row">'
-        + '<span class="stat-highlight-label">Net</span>'
-        + '<span class="stat-highlight-val tabular-nums ' + netClass + '">'
-        + '<span class="stat-highlight-amt">' + F.escapeHtml(F.formatDisplay(summary.netPaise, { showPlus: true })) + '</span>'
-        + '</span></div>'
-      ];
-      if (summary.topCategory) {
-        rows.push(
-          '<div class="stat-highlight-row">'
-          + '<span class="stat-highlight-label">Most spent on</span>'
-          + '<span class="stat-highlight-val tabular-nums">'
-          + '<span class="stat-highlight-name">' + F.escapeHtml(summary.topCategory.name) + '</span>'
-          + '<span class="stat-highlight-amt">\u00B7 ' + F.escapeHtml(F.formatDisplay(summary.topCategory.amountPaise)) + ' (' + summary.topCategory.pct + '%)</span>'
-          + '</span></div>'
-        );
-      }
-      if (summary.largestExpense) {
-        var le = summary.largestExpense;
-        var leMain = L.getMainTag(S, le.id);
-        var leName = le.description || (leMain ? leMain.name : 'Expense');
-        rows.push(
-          '<div class="stat-highlight-row">'
-          + '<span class="stat-highlight-label">Largest expense</span>'
-          + '<span class="stat-highlight-val tabular-nums">'
-          + '<span class="stat-highlight-name">' + F.escapeHtml(leName) + '</span>'
-          + '<span class="stat-highlight-amt">\u00B7 ' + F.escapeHtml(F.formatDisplay(le.amount_paise)) + '</span>'
-          + '</span></div>'
-        );
-      }
-      if (summary.transferPaise > 0) {
-        rows.push(
-          '<div class="stat-highlight-row">'
-          + '<span class="stat-highlight-label">Transfers</span>'
-          + '<span class="stat-highlight-val tabular-nums">'
-          + '<span class="stat-highlight-amt">' + F.escapeHtml(F.formatDisplay(summary.transferPaise)) + '</span>'
-          + '</span></div>'
-        );
-      }
-      netStrip.innerHTML = rows.join('');
-    } else {
-      netStrip.hidden = true;
-      netStrip.innerHTML = '';
-    }
-
-    var byTagCard = el('month-by-tag-card');
-    var byTagList = el('month-by-tag-list');
-    if (summary.spendingByTag.length === 0) {
-      byTagCard.hidden = true;
-      byTagList.innerHTML = '';
-    } else {
-      byTagCard.hidden = false;
-      byTagList.innerHTML = summary.spendingByTag.map(function (row) {
-        var key = row.tagId || '__untagged__';
-        var isActive = monthTagFilter === key;
-        var tDelta = mom.byTagPct[key];
-        var dHtml = '';
-        if (typeof tDelta === 'number' && tDelta !== 0) {
-          dHtml = '<span class="tag-delta ' + (tDelta > 0 ? 'is-up' : 'is-down') + '">'
-            + (tDelta > 0 ? '\u2191' : '\u2193') + Math.abs(tDelta) + '%</span>';
-        }
-        return '<button type="button" class="progress-row progress-row-btn' + (isActive ? ' is-active' : '') + '"'
-          + ' data-month-tag-bar="' + F.escapeHtml(key) + '" aria-pressed="' + (isActive ? 'true' : 'false') + '">'
-          + '<div class="progress-row-head">'
-          + '<span class="progress-row-name"><span class="tag-dot" style="background:' + F.getTagColor(row.name) + '" aria-hidden="true"></span>' + F.escapeHtml(row.name) + dHtml + '</span>'
-          + '<span class="progress-row-val tabular-nums">' + row.pct + '% \u00B7 ' + F.escapeHtml(F.formatDisplay(row.amountPaise)) + '</span>'
-          + '</div>'
-          + '<div class="progress-track"><div class="progress-fill" style="width:' + Math.min(100, row.pct) + '%"></div></div>'
-          + '</button>';
-      }).join('');
-    }
-
-    // Monthly overview (Income vs Total spent + pure CSS daily spend bars)
-    var overviewCard = el('month-overview-card');
-    if (summary.expensePaise === 0 && summary.incomePaise === 0) {
-      overviewCard.hidden = true;
-    } else {
-      overviewCard.hidden = false;
-      var nowParts = F.istNowParts();
-      var elapsedDays = selectedMonth === nowParts.month
-        ? Math.max(1, nowParts.day)
-        : (selectedMonth < nowParts.month ? summary.daysInMonth : 1);
-      var avgPaise = selectedMonth > nowParts.month
-        ? 0
-        : Math.round(summary.expensePaise / elapsedDays);
-      el('month-avg-label').textContent = selectedMonth > nowParts.month
-        ? 'Upcoming month'
-        : ('Avg ' + F.formatDisplay(avgPaise) + '/day');
-
-      var maxCompare = Math.max(summary.incomePaise, summary.expensePaise, 1);
-      el('month-compare-bars').innerHTML = ''
-        + '<div class="progress-row">'
-        + '<div class="progress-row-head"><span class="progress-row-name">Income</span>'
-        + '<span class="progress-row-val tabular-nums">' + F.escapeHtml(F.formatDisplay(summary.incomePaise)) + '</span></div>'
-        + '<div class="progress-track"><div class="progress-fill" style="width:' + Math.round((summary.incomePaise / maxCompare) * 100) + '%"></div></div>'
-        + '</div>'
-        + '<div class="progress-row">'
-        + '<div class="progress-row-head"><span class="progress-row-name">Total spent</span>'
-        + '<span class="progress-row-val tabular-nums">' + F.escapeHtml(F.formatDisplay(summary.expensePaise)) + '</span></div>'
-        + '<div class="progress-track"><div class="progress-fill is-over" style="width:' + Math.round((summary.expensePaise / maxCompare) * 100) + '%"></div></div>'
-        + '</div>';
-
-      var maxDaily = summary.peakDay ? summary.peakDay.expensePaise : 0;
-      var dAxis = el('month-daily-axis');
-      if (dAxis) {
-        dAxis.innerHTML = '<span>' + F.escapeHtml(F.formatCompactAxis(maxDaily)) + '</span>'
-          + '<span>' + F.escapeHtml(F.formatCompactAxis(Math.round(maxDaily / 2))) + '</span>'
-          + '<span>' + F.escapeHtml(F.formatCompactAxis(0)) + '</span>';
-      }
-      el('month-daily-chart-wrap').hidden = monthChartMode !== 'bars';
-      el('month-heatmap-wrap').hidden = monthChartMode !== 'heatmap';
-
-      el('month-daily-chart').innerHTML = summary.dailySeries.map(function (pt) {
-        var hPct = maxDaily > 0 && pt.expensePaise > 0
-          ? Math.max(8, Math.round((pt.expensePaise / maxDaily) * 100))
-          : 2;
-        var cls = 'daily-bar'
-          + (pt.expensePaise > 0 ? ' has-spend' : '')
-          + (summary.peakDay && pt.date === summary.peakDay.date ? ' is-peak' : '')
-          + (pt.date === nowParts.date ? ' is-today' : '')
-          + (pt.date === selectedDailyDate ? ' is-selected' : '');
-        return '<button type="button" class="' + cls + '" style="height:' + hPct + '%" data-inspect-day="' + F.escapeHtml(pt.date) + '" aria-label="Day ' + pt.day + '"></button>';
-      }).join('');
-
-      var heatCells = L.getMonthHeatmapCells(selectedMonth, summary.dailySeries);
-      el('month-heatmap-grid').innerHTML = heatCells.map(function (cell) {
-        if (cell.empty) return '<span class="heatmap-cell is-pad" aria-hidden="true"></span>';
-        return '<button type="button" class="heatmap-cell lvl-' + cell.level
-          + (cell.date === nowParts.date ? ' is-today' : '')
-          + (cell.date === selectedDailyDate ? ' is-selected' : '') + '"'
-          + ' data-inspect-day="' + F.escapeHtml(cell.date) + '" aria-label="Day ' + cell.day + '">'
-          + '<span>' + cell.day + '</span></button>';
-      }).join('');
-
-      renderDailyReadout(selectedDailyDate && summary.dailySeries.some(function (p) { return p.date === selectedDailyDate; }) ? selectedDailyDate : '');
-
-      el('month-peak-label').textContent = summary.peakDay
-        ? ('Peak day: ' + F.formatShortDayHeading(summary.peakDay.date, nowParts.date) + ' \u00B7 ' + F.formatDisplay(summary.peakDay.expensePaise))
-        : 'No expenses logged this month';
-    }
-
-    // By payment mode (UPI / Cash / Card) — clickable to filter
-    var modeCard = el('month-mode-card');
-    var modeList = el('month-mode-list');
-    if (summary.expensePaise === 0) {
-      modeCard.hidden = true;
-      modeList.innerHTML = '';
-    } else {
-      modeCard.hidden = false;
-      var modes = ['upi', 'card', 'cash'].map(function (k) {
-        var amt = summary.byPaymentMode[k] || 0;
-        var pct = Math.round((amt / summary.expensePaise) * 100);
-        return { key: k, label: F.paymentModeLabel(k), amt: amt, pct: pct };
-      }).filter(function (m) { return m.amt > 0; })
-        .sort(function (a, b) { return b.amt - a.amt; });
-      modeList.innerHTML = modes.map(function (m) {
-        var isActive = monthModeFilter === m.key;
-        return '<button type="button" class="progress-row progress-row-btn' + (isActive ? ' is-active' : '') + '"'
-          + ' data-month-mode="' + F.escapeHtml(m.key) + '" aria-pressed="' + (isActive ? 'true' : 'false') + '">'
-          + '<div class="progress-row-head">'
-          + '<span class="progress-row-name">' + F.escapeHtml(m.label) + '</span>'
-          + '<span class="progress-row-val tabular-nums">' + m.pct + '% \u00B7 ' + F.escapeHtml(F.formatDisplay(m.amt)) + '</span>'
-          + '</div>'
-          + '<div class="progress-track"><div class="progress-fill" style="width:' + Math.min(100, m.pct) + '%"></div></div>'
-          + '</button>';
-      }).join('');
-    }
-
-    // Account filter dropdown
-    var acctSel = el('month-account-filter');
-    if (acctSel) {
-      var activeAccounts = L.getActiveAccounts(S);
-      var acctSeen = {};
-      var acctOpts = '<option value="all">All accounts</option>';
-      activeAccounts.forEach(function (a) {
-        acctSeen[a.id] = true;
-        acctOpts += '<option value="' + F.escapeHtml(a.id) + '">' + F.escapeHtml(a.name) + '</option>';
-      });
-      summary.accountIdsInMonth.forEach(function (aid) {
-        if (!acctSeen[aid]) {
-          var oldA = S.getById('finance_accounts', aid);
-          if (oldA) {
-            acctSeen[aid] = true;
-            acctOpts += '<option value="' + F.escapeHtml(oldA.id) + '">' + F.escapeHtml(oldA.name) + ' (archived)</option>';
-          }
-        }
-      });
-      if (monthAccountFilter !== 'all' && !acctSeen[monthAccountFilter]) {
-        monthAccountFilter = 'all';
-      }
-      acctSel.innerHTML = acctOpts;
-      acctSel.value = monthAccountFilter;
-    }
-
-    if (monthTagFilter !== 'all') {
-      var validTag = summary.spendingByTag.some(function (row) {
-        return (row.tagId || '__untagged__') === monthTagFilter;
-      });
-      if (!validTag) monthTagFilter = 'all';
-    }
-
-    renderMonthList(summary);
-  }
-
-  /* ------------------------------------------------------------------------
-     Render: Budgets View
-     ------------------------------------------------------------------------ */
-
   function renderBudgets() {
-    el('budgets-subtitle').textContent = F.formatMonthLabel(selectedMonth) + ' \u00B7 Monthly tag limits';
+    el('budgets-subtitle').textContent = F.formatMonthLabel(view.selectedMonth) + ' \u00B7 Monthly tag limits';
 
-    var summary = L.summarizeBudgets(S, selectedMonth, getBudgetRollover());
+    var summary = L.summarizeBudgets(S, view.selectedMonth, getBudgetRollover());
     el('budgets-total-limit').textContent = F.formatDisplay(summary.totalBudgetedPaise);
     el('budgets-total-spent').textContent = F.formatDisplay(summary.totalSpentPaise) + ' (' + summary.overallPct + '%)';
 
@@ -1318,10 +769,10 @@
 
     var container = el('budgets-list-container');
     if (summary.items.length === 0) {
-      var prevMonth = F.shiftMonth(selectedMonth, -1);
+      var prevMonth = F.shiftMonth(view.selectedMonth, -1);
       var prevHasBudgets = L.getActiveBudgetsForMonth(S, prevMonth).length > 0;
       container.innerHTML = '<div class="card empty-state-card">'
-        + '<p class="title-md">No budgets set for ' + F.escapeHtml(F.formatMonthLabel(selectedMonth)) + '</p>'
+        + '<p class="title-md">No budgets set for ' + F.escapeHtml(F.formatMonthLabel(view.selectedMonth)) + '</p>'
         + '<p class="body-sm text-muted">Set monthly spending limits per main tag to track progress and over-budget alerts.</p>'
         + '<div class="budgets-header-actions">'
         + '<button type="button" class="btn-primary btn-sm" id="budgets-empty-add">Add budget</button>'
@@ -1334,10 +785,10 @@
     }
 
     var nowIst = F.istNowParts();
-    var isCurrentMonth = selectedMonth === nowIst.month;
+    var isCurrentMonth = view.selectedMonth === nowIst.month;
     var daysLeftInMonth = 0;
     if (isCurrentMonth) {
-      var bmParts = selectedMonth.split('-');
+      var bmParts = view.selectedMonth.split('-');
       var totalDays = new Date(Date.UTC(parseInt(bmParts[0], 10), parseInt(bmParts[1], 10), 0)).getUTCDate();
       daysLeftInMonth = Math.max(1, totalDays - nowIst.day + 1);
     }
@@ -1372,120 +823,6 @@
         + '</div>'
         + '</button>';
     }).join('');
-  }
-
-  /* ------------------------------------------------------------------------
-     Render: Settings View
-     ------------------------------------------------------------------------ */
-
-  function renderSettings() {
-    var accounts = L.getActiveAccounts(S);
-    var acctEl = el('settings-accounts-list');
-    if (accounts.length === 0) {
-      acctEl.innerHTML = '<p class="body-sm text-muted">No accounts yet. Add your first account with its opening balance.</p>';
-    } else {
-      var balanceMap = L.computeAllAccountBalances(S);
-      acctEl.innerHTML = '<div class="account-list">' + accounts.map(function (a, idx) {
-        var bal = balanceMap.has(a.id) ? balanceMap.get(a.id) : 0;
-        var pending = S.isPending('finance_accounts', a.id);
-        return '<div class="account-row-wrap">'
-          + '<button type="button" class="account-row" data-edit-account="' + F.escapeHtml(a.id) + '">'
-          + '<div class="account-row-left">'
-          + '<span class="account-row-name">' + F.accountKindIcon(a.kind) + F.escapeHtml(a.name) + (pending ? ' <span class="sync-pending-chip">Pending</span>' : '') + '</span>'
-          + '<span class="account-row-sub">' + F.escapeHtml(F.accountKindLabel(a.kind)) + ' \u00B7 Opening ' + F.escapeHtml(F.formatDisplay(a.opening_balance_paise)) + '</span>'
-          + '</div>'
-          + '<span class="account-row-balance tabular-nums">' + F.escapeHtml(F.formatDisplay(bal)) + '</span>'
-          + '</button>'
-          + (accounts.length > 1
-            ? '<div class="reorder-btns">'
-              + '<button type="button" class="reorder-btn" data-move-account="' + F.escapeHtml(a.id) + '" data-move-dir="-1" aria-label="Move up"' + (idx === 0 ? ' disabled' : '') + '>&uarr;</button>'
-              + '<button type="button" class="reorder-btn" data-move-account="' + F.escapeHtml(a.id) + '" data-move-dir="1" aria-label="Move down"' + (idx === accounts.length - 1 ? ' disabled' : '') + '>&darr;</button>'
-              + '</div>'
-            : '')
-          + '</div>';
-      }).join('') + '</div>';
-    }
-
-    var tags = L.getActiveTags(S);
-    var reorderToggle = el('tags-reorder-toggle');
-    if (reorderToggle) {
-      reorderToggle.hidden = tags.length < 2;
-      reorderToggle.textContent = tagsReorderMode ? 'Done' : 'Reorder';
-    }
-    var tagsEl = el('settings-tags-list');
-    if (tags.length === 0) {
-      tagsReorderMode = false;
-      tagsEl.innerHTML = '<p class="body-sm text-muted">No tags yet. Create tags here or directly while adding a transaction.</p>';
-    } else if (tagsReorderMode) {
-      tagsEl.innerHTML = '<div class="account-list">' + tags.map(function (t, idx) {
-        return '<div class="account-row-wrap">'
-          + '<div class="tag-reorder-name"><span class="tag-dot" style="background:' + F.getTagColor(t.name) + '" aria-hidden="true"></span><span>' + F.escapeHtml(t.name) + '</span></div>'
-          + '<div class="reorder-btns">'
-          + '<button type="button" class="reorder-btn" data-move-tag="' + F.escapeHtml(t.id) + '" data-move-dir="-1" aria-label="Move up"' + (idx === 0 ? ' disabled' : '') + '>&uarr;</button>'
-          + '<button type="button" class="reorder-btn" data-move-tag="' + F.escapeHtml(t.id) + '" data-move-dir="1" aria-label="Move down"' + (idx === tags.length - 1 ? ' disabled' : '') + '>&darr;</button>'
-          + '</div>'
-          + '</div>';
-      }).join('') + '</div>';
-    } else {
-      tagsEl.innerHTML = '<div class="tag-manage-grid">' + tags.map(function (t) {
-        return '<button type="button" class="tag-chip-btn" data-edit-tag="' + F.escapeHtml(t.id) + '">'
-          + '<span class="tag-dot" style="background:' + F.getTagColor(t.name) + '" aria-hidden="true"></span>'
-          + '<span>' + F.escapeHtml(t.name) + '</span>'
-          + '</button>';
-      }).join('') + '</div>';
-    }
-
-    var bills = getRecurringBills().slice().sort(function (a, b) {
-      return String(a.next_due_on || '').localeCompare(String(b.next_due_on || ''));
-    });
-    var billsEl = el('settings-bills-list');
-    if (billsEl) {
-      if (bills.length === 0) {
-        billsEl.innerHTML = '<p class="body-sm text-muted">No recurring bills yet. Add rent, utilities, broadband, or subscriptions.</p>';
-      } else {
-        billsEl.innerHTML = '<div class="account-list">' + bills.map(function (b) {
-          var acct = b.account_id ? S.getById('finance_accounts', b.account_id) : null;
-          var freqLabel = b.frequency === 'weekly' ? 'Weekly' : (b.frequency === 'yearly' ? 'Yearly' : 'Monthly');
-          var sub = freqLabel + ' \u00B7 Next ' + (b.next_due_on || '') + (acct && !acct.deleted_at ? ' \u00B7 ' + acct.name : '');
-          return '<button type="button" class="account-row" data-edit-bill="' + F.escapeHtml(b.id) + '">'
-            + '<div class="account-row-left">'
-            + '<span class="account-row-name">' + F.escapeHtml(b.title) + (b.active === false ? ' <span class="sync-pending-chip">Paused</span>' : '') + '</span>'
-            + '<span class="account-row-sub">' + F.escapeHtml(sub) + '</span>'
-            + '</div>'
-            + '<span class="account-row-balance tabular-nums' + (b.type === 'income' ? ' text-accent' : '') + '">'
-            + F.escapeHtml(F.formatDisplay(b.amount_paise)) + '</span>'
-            + '</button>';
-        }).join('') + '</div>';
-      }
-    }
-
-    // Update collapsible accordion summary meta labels
-    var dataMeta = el('settings-group-data-meta');
-    if (dataMeta) {
-      dataMeta.textContent = accounts.length + ' acct \u00B7 ' + tags.length + ' tags \u00B7 ' + bills.length + ' bills';
-    }
-    var remMeta = el('settings-group-reminders-meta');
-    if (remMeta && Notif) {
-      var nSet = Notif.getSettingsRow();
-      var onSlots = Notif.getReminderRows().filter(function (s) { return s.enabled; }).length;
-      remMeta.textContent = (!nSet || nSet.reminders_enabled !== false) ? (onSlots + ' daily slots') : 'Paused';
-    }
-    var syncMeta = el('settings-group-sync-meta');
-    if (syncMeta) {
-      var pCount = S.getPendingCount();
-      syncMeta.textContent = pCount > 0 ? (pCount + ' pending') : 'Up to date';
-    }
-
-    var fromEl = el('export-range-from');
-    var toEl = el('export-range-to');
-    if (fromEl && !fromEl.value) {
-      var nowP = F.istNowParts();
-      fromEl.value = nowP.month + '-01';
-      if (toEl && !toEl.value) toEl.value = nowP.date;
-    }
-
-    renderSyncQueue();
-    renderNotificationSettings();
   }
 
   function renderInAppBanner(banner) {
@@ -1538,7 +875,7 @@
   function renderActivePage() {
     if (!Sync.getSession()) return;
     if (activePage === 'today') renderToday();
-    else if (activePage === 'month') renderMonth();
+    else if (activePage === 'month') reports.renderMonth();
     else if (activePage === 'budgets') renderBudgets();
     else if (activePage === 'settings') renderSettings();
   }
@@ -1597,8 +934,8 @@
     var actions = [
       { kind: 'action', id: 'add_tx', title: 'Add transaction', meta: 'Shortcut: N', run: function () { Forms.openTxDrawer(); } },
       { kind: 'action', id: 'nav_today', title: 'Go to Today', meta: 'Tab 1', run: function () { navigate('today'); } },
-      { kind: 'action', id: 'nav_month', title: 'Go to Month', meta: 'Tab 2', run: function () { periodViewMode = 'month'; navigate('month'); } },
-      { kind: 'action', id: 'nav_year', title: 'Go to Year / FY trends', meta: '12-month view', run: function () { periodViewMode = 'year'; navigate('month'); } },
+      { kind: 'action', id: 'nav_month', title: 'Go to Month', meta: 'Tab 2', run: function () { view.periodViewMode = 'month'; navigate('month'); } },
+      { kind: 'action', id: 'nav_year', title: 'Go to Year / FY trends', meta: '12-month view', run: function () { view.periodViewMode = 'year'; navigate('month'); } },
       { kind: 'action', id: 'nav_budgets', title: 'Go to Budgets', meta: 'Tab 3', run: function () { navigate('budgets'); } },
       { kind: 'action', id: 'nav_settings', title: 'Go to Settings', meta: 'Tab 4', run: function () { navigate('settings'); } },
       { kind: 'action', id: 'toggle_privacy', title: privacyMasked ? 'Show amounts' : 'Hide amounts', meta: 'Shortcut: P', run: togglePrivacy },
@@ -1849,12 +1186,12 @@
     el('today-balances-list').addEventListener('click', function (e) {
       var btn = e.target.closest('[data-jump-account]');
       if (!btn) return;
-      monthAccountFilter = btn.getAttribute('data-jump-account') || 'all';
-      monthTagFilter = 'all';
-      monthModeFilter = 'all';
-      monthSearchQuery = '';
+      view.monthAccountFilter = btn.getAttribute('data-jump-account') || 'all';
+      view.monthTagFilter = 'all';
+      view.monthModeFilter = 'all';
+      view.monthSearchQuery = '';
       el('month-search-input').value = '';
-      periodViewMode = 'month';
+      view.periodViewMode = 'month';
       navigate('month');
     });
 
@@ -2015,66 +1352,66 @@
     var periodBtns = document.querySelectorAll('[data-period-view]');
     for (var pv = 0; pv < periodBtns.length; pv++) {
       periodBtns[pv].addEventListener('click', function () {
-        periodViewMode = this.getAttribute('data-period-view') === 'year' ? 'year' : 'month';
-        renderMonth();
+        view.periodViewMode = this.getAttribute('data-period-view') === 'year' ? 'year' : 'month';
+        reports.renderMonth();
       });
     }
     var basisBtns = document.querySelectorAll('[data-year-basis]');
     for (var yb = 0; yb < basisBtns.length; yb++) {
       basisBtns[yb].addEventListener('click', function () {
-        yearBasis = this.getAttribute('data-year-basis') === 'fy' ? 'fy' : 'calendar';
-        renderYear();
+        view.yearBasis = this.getAttribute('data-year-basis') === 'fy' ? 'fy' : 'calendar';
+        reports.renderYear();
       });
     }
     var prevYearBtns = document.querySelectorAll('.js-year-prev');
     for (var pyb = 0; pyb < prevYearBtns.length; pyb++) {
       prevYearBtns[pyb].addEventListener('click', function () {
-        if (yearBasis === 'fy') selectedFyStart -= 1;
-        else selectedYear -= 1;
-        renderYear();
+        if (view.yearBasis === 'fy') view.selectedFyStart -= 1;
+        else view.selectedYear -= 1;
+        reports.renderYear();
       });
     }
     var nextYearBtns = document.querySelectorAll('.js-year-next');
     for (var nyb = 0; nyb < nextYearBtns.length; nyb++) {
       nextYearBtns[nyb].addEventListener('click', function () {
-        if (yearBasis === 'fy') selectedFyStart += 1;
-        else selectedYear += 1;
-        renderYear();
+        if (view.yearBasis === 'fy') view.selectedFyStart += 1;
+        else view.selectedYear += 1;
+        reports.renderYear();
       });
     }
     el('year-view-container').addEventListener('click', function (e) {
       var mBtn = e.target.closest('[data-open-month]');
       if (mBtn) {
-        selectedMonth = mBtn.getAttribute('data-open-month');
-        monthTagFilter = 'all';
-        monthModeFilter = 'all';
-        monthTypeFilter = 'all';
-        periodViewMode = 'month';
-        renderMonth();
+        view.selectedMonth = mBtn.getAttribute('data-open-month');
+        view.monthTagFilter = 'all';
+        view.monthModeFilter = 'all';
+        view.monthTypeFilter = 'all';
+        view.periodViewMode = 'month';
+        reports.renderMonth();
         return;
       }
       var inspectBtn = e.target.closest('[data-inspect-month]');
       if (inspectBtn) {
-        selectedYearBarMonth = inspectBtn.getAttribute('data-inspect-month');
+        view.selectedYearBarMonth = inspectBtn.getAttribute('data-inspect-month');
         var allCols = el('year-bar-chart').querySelectorAll('[data-inspect-month]');
         for (var i = 0; i < allCols.length; i++) {
-          allCols[i].classList.toggle('is-selected', allCols[i].getAttribute('data-inspect-month') === selectedYearBarMonth);
+          allCols[i].classList.toggle('is-selected', allCols[i].getAttribute('data-inspect-month') === view.selectedYearBarMonth);
         }
-        renderYearChartReadout(selectedYearBarMonth);
+        reports.renderYearChartReadout(view.selectedYearBarMonth);
       }
     });
     el('year-bar-chart').addEventListener('mouseover', function (e) {
       var col = e.target.closest('[data-inspect-month]');
       if (!col) return;
       var mk = col.getAttribute('data-inspect-month');
-      if (mk === hoveredYearBarMonth) return;
-      hoveredYearBarMonth = mk;
-      renderYearChartReadout(mk);
+      if (mk === view.hoveredYearBarMonth) return;
+      view.hoveredYearBarMonth = mk;
+      reports.renderYearChartReadout(mk);
     });
     el('year-export-csv-btn').addEventListener('click', function () {
-      var monthsList = yearBasis === 'fy'
-        ? F.getMonthsForFiscalYear(selectedFyStart)
-        : F.getMonthsForYear(selectedYear);
+      var monthsList = view.yearBasis === 'fy'
+        ? F.getMonthsForFiscalYear(view.selectedFyStart)
+        : F.getMonthsForYear(view.selectedYear);
       var fromDate = monthsList[0] + '-01';
       var lastMParts = monthsList[11].split('-');
       var lastDay = new Date(Date.UTC(parseInt(lastMParts[0], 10), parseInt(lastMParts[1], 10), 0)).getUTCDate();
@@ -2086,7 +1423,7 @@
         showToast('No transactions in this period');
         return;
       }
-      var slug = yearBasis === 'fy' ? ('FY' + selectedFyStart + '-' + String(selectedFyStart + 1).slice(-2)) : String(selectedYear);
+      var slug = view.yearBasis === 'fy' ? ('FY' + view.selectedFyStart + '-' + String(view.selectedFyStart + 1).slice(-2)) : String(view.selectedYear);
       downloadCsv(L.buildCsv(S, F, { transactions: txs }), 'paisawise-' + slug + '.csv', txs.length + ' transaction' + (txs.length === 1 ? '' : 's'));
     });
 
@@ -2094,82 +1431,82 @@
     var prevBtns = document.querySelectorAll('.js-month-prev');
     for (var mp = 0; mp < prevBtns.length; mp++) {
       prevBtns[mp].addEventListener('click', function () {
-        selectedMonth = F.shiftMonth(selectedMonth, -1);
-        monthTagFilter = 'all';
+        view.selectedMonth = F.shiftMonth(view.selectedMonth, -1);
+        view.monthTagFilter = 'all';
         renderActivePage();
       });
     }
     var nextBtns = document.querySelectorAll('.js-month-next');
     for (var mn = 0; mn < nextBtns.length; mn++) {
       nextBtns[mn].addEventListener('click', function () {
-        selectedMonth = F.shiftMonth(selectedMonth, 1);
-        monthTagFilter = 'all';
+        view.selectedMonth = F.shiftMonth(view.selectedMonth, 1);
+        view.monthTagFilter = 'all';
         renderActivePage();
       });
     }
 
     // Month filters, search (debounced, list-only re-render), and row clicks
     el('month-search-input').addEventListener('input', function () {
-      monthSearchQuery = this.value;
+      view.monthSearchQuery = this.value;
       if (monthSearchTimer) clearTimeout(monthSearchTimer);
       monthSearchTimer = setTimeout(function () {
         monthSearchTimer = null;
-        renderMonthList(cachedMonthSummary || L.summarizeMonth(S, selectedMonth));
+        reports.renderMonthList(L.summarizeMonth(S, view.selectedMonth));
       }, 120);
     });
     el('month-account-filter').addEventListener('change', function () {
-      monthAccountFilter = this.value || 'all';
-      renderMonthList(cachedMonthSummary || L.summarizeMonth(S, selectedMonth));
+      view.monthAccountFilter = this.value || 'all';
+      reports.renderMonthList(L.summarizeMonth(S, view.selectedMonth));
     });
     el('month-type-filter').addEventListener('change', function () {
-      monthTypeFilter = this.value || 'all';
-      renderMonthList(cachedMonthSummary || L.summarizeMonth(S, selectedMonth));
+      view.monthTypeFilter = this.value || 'all';
+      reports.renderMonthList(L.summarizeMonth(S, view.selectedMonth));
     });
     el('month-mode-filter').addEventListener('change', function () {
-      monthModeFilter = this.value || 'all';
-      renderMonthList(cachedMonthSummary || L.summarizeMonth(S, selectedMonth));
+      view.monthModeFilter = this.value || 'all';
+      reports.renderMonthList(L.summarizeMonth(S, view.selectedMonth));
     });
     el('month-mode-list').addEventListener('click', function (e) {
       var modeBtn = e.target.closest('[data-month-mode]');
       if (!modeBtn) return;
       var m = modeBtn.getAttribute('data-month-mode');
-      monthModeFilter = monthModeFilter === m ? 'all' : m;
-      renderMonthList(cachedMonthSummary || L.summarizeMonth(S, selectedMonth));
+      view.monthModeFilter = view.monthModeFilter === m ? 'all' : m;
+      reports.renderMonthList(L.summarizeMonth(S, view.selectedMonth));
     });
     el('month-by-tag-list').addEventListener('click', function (e) {
       var tagBtn = e.target.closest('[data-month-tag-bar]');
       if (!tagBtn) return;
       var k = tagBtn.getAttribute('data-month-tag-bar');
-      monthTagFilter = monthTagFilter === k ? 'all' : k;
-      renderMonthList(cachedMonthSummary || L.summarizeMonth(S, selectedMonth));
+      view.monthTagFilter = view.monthTagFilter === k ? 'all' : k;
+      reports.renderMonthList(L.summarizeMonth(S, view.selectedMonth));
     });
     var chartModeBtns = document.querySelectorAll('#month-chart-mode-toggle [data-chart-mode]');
     for (var cm = 0; cm < chartModeBtns.length; cm++) {
       chartModeBtns[cm].addEventListener('click', function () {
         var nextMode = this.getAttribute('data-chart-mode') === 'heatmap' ? 'heatmap' : 'bars';
-        if (nextMode === monthChartMode) return;
-        monthChartMode = nextMode;
-        try { localStorage.setItem(CHART_MODE_KEY, monthChartMode); } catch (e) {}
-        el('month-daily-chart-wrap').hidden = monthChartMode !== 'bars';
-        el('month-heatmap-wrap').hidden = monthChartMode !== 'heatmap';
-        syncModeFilterUI();
-        renderDailyReadout(selectedDailyDate);
+        if (nextMode === view.monthChartMode) return;
+        view.monthChartMode = nextMode;
+        try { localStorage.setItem(CHART_MODE_KEY, view.monthChartMode); } catch (e) {}
+        el('month-daily-chart-wrap').hidden = view.monthChartMode !== 'bars';
+        el('month-heatmap-wrap').hidden = view.monthChartMode !== 'heatmap';
+        reports.syncModeFilterUI();
+        reports.renderDailyReadout(view.selectedDailyDate);
       });
     }
     function handleInspectDay(target, fromHover) {
       var dayBtn = target.closest('[data-inspect-day]');
       if (!dayBtn) return;
       var dStr = dayBtn.getAttribute('data-inspect-day');
-      if (fromHover && dStr === hoveredDailyDate) return;
-      hoveredDailyDate = dStr;
+      if (fromHover && dStr === view.hoveredDailyDate) return;
+      view.hoveredDailyDate = dStr;
       if (!fromHover) {
-        selectedDailyDate = dStr;
+        view.selectedDailyDate = dStr;
         var selNodes = el('month-overview-card').querySelectorAll('[data-inspect-day]');
         for (var i = 0; i < selNodes.length; i++) {
-          selNodes[i].classList.toggle('is-selected', selNodes[i].getAttribute('data-inspect-day') === selectedDailyDate);
+          selNodes[i].classList.toggle('is-selected', selNodes[i].getAttribute('data-inspect-day') === view.selectedDailyDate);
         }
       }
-      renderDailyReadout(dStr);
+      reports.renderDailyReadout(dStr);
     }
     el('month-overview-card').addEventListener('click', function (e) { handleInspectDay(e.target, false); });
     el('month-daily-chart').addEventListener('mouseover', function (e) { handleInspectDay(e.target, true); });
@@ -2180,27 +1517,27 @@
       });
     }
     el('month-clear-filters-btn').addEventListener('click', function () {
-      monthTagFilter = 'all';
-      monthTypeFilter = 'all';
-      monthAccountFilter = 'all';
-      monthModeFilter = 'all';
-      monthSearchQuery = '';
+      view.monthTagFilter = 'all';
+      view.monthTypeFilter = 'all';
+      view.monthAccountFilter = 'all';
+      view.monthModeFilter = 'all';
+      view.monthSearchQuery = '';
       el('month-search-input').value = '';
       el('month-account-filter').value = 'all';
       el('month-type-filter').value = 'all';
-      renderMonth();
+      reports.renderMonth();
     });
     el('month-export-csv-btn').addEventListener('click', function () {
-      var summary = cachedMonthSummary || L.summarizeMonth(S, selectedMonth);
-      var filtered = getFilteredMonthTransactions(summary);
+      var summary = L.summarizeMonth(S, view.selectedMonth);
+      var filtered = reports.getFilteredMonthTransactions(summary);
       if (filtered.length === 0) {
         showToast('No matching transactions to export');
         return;
       }
-      var suffix = hasActiveMonthFilters() ? '-filtered' : '';
+      var suffix = reports.hasActiveMonthFilters() ? '-filtered' : '';
       downloadCsv(
         L.buildCsv(S, F, { transactions: filtered }),
-        'paisawise-' + selectedMonth + suffix + '.csv',
+        'paisawise-' + view.selectedMonth + suffix + '.csv',
         filtered.length + ' transaction' + (filtered.length === 1 ? '' : 's')
       );
     });
@@ -2216,7 +1553,7 @@
 
     // Budgets actions
     el('add-budget-btn').addEventListener('click', function () {
-      Forms.openBudgetModal({ month: selectedMonth });
+      Forms.openBudgetModal({ month: view.selectedMonth });
     });
     el('budgets-list-container').addEventListener('click', function (e) {
       var card = e.target.closest('[data-edit-budget]');
@@ -2225,11 +1562,11 @@
         return;
       }
       if (e.target.closest('#budgets-empty-add')) {
-        Forms.openBudgetModal({ month: selectedMonth });
+        Forms.openBudgetModal({ month: view.selectedMonth });
         return;
       }
       if (e.target.closest('#budgets-copy-prev')) {
-        Forms.copyBudgetsFromPreviousMonth(selectedMonth);
+        Forms.copyBudgetsFromPreviousMonth(view.selectedMonth);
       }
     });
 
@@ -2610,7 +1947,7 @@
       if (row) Forms.openAccountModal(row.getAttribute('data-edit-account'));
     });
     el('tags-reorder-toggle').addEventListener('click', function () {
-      tagsReorderMode = !tagsReorderMode;
+      view.tagsReorderMode = !view.tagsReorderMode;
       renderSettings();
     });
     el('add-tag-btn').addEventListener('click', function () {
@@ -2685,8 +2022,8 @@
     el('inapp-banner-primary').addEventListener('click', function () {
       if (!activeBanner) return;
       if (activeBanner.kind === 'monthly_summary') {
-        selectedMonth = activeBanner.month;
-        monthTagFilter = 'all';
+        view.selectedMonth = activeBanner.month;
+        view.monthTagFilter = 'all';
         navigate('month');
         if (Notif) Notif.dismissMonthlySummary(activeBanner.month);
       } else {
@@ -2756,17 +2093,17 @@
         if (!proceed) return;
       }
       Sync.signOut().then(function () {
-        cachedMonthSummary = null;
-        cachedYearSummary = null;
-        monthSearchQuery = '';
-        monthTagFilter = 'all';
-        monthTypeFilter = 'all';
-        monthAccountFilter = 'all';
-        monthModeFilter = 'all';
-        periodViewMode = 'month';
-        tagsReorderMode = false;
-        selectedDailyDate = '';
-        selectedYearBarMonth = '';
+        view.cachedMonthSummary = null;
+        view.cachedYearSummary = null;
+        view.monthSearchQuery = '';
+        view.monthTagFilter = 'all';
+        view.monthTypeFilter = 'all';
+        view.monthAccountFilter = 'all';
+        view.monthModeFilter = 'all';
+        view.periodViewMode = 'month';
+        view.tagsReorderMode = false;
+        view.selectedDailyDate = '';
+        view.selectedYearBarMonth = '';
         queueDiscardArmedKey = '';
         el('month-search-input').value = '';
         el('month-mode-filter').value = 'all';
@@ -2806,24 +2143,24 @@
         Forms.openTxDrawer();
       } else if (e.key === '/') {
         e.preventDefault();
-        if (activePage === 'month' && periodViewMode === 'month') el('month-search-input').focus();
+        if (activePage === 'month' && view.periodViewMode === 'month') el('month-search-input').focus();
         else openCmdk();
       } else if (e.key === '[') {
-        if (activePage === 'month' && periodViewMode === 'year') {
-          if (yearBasis === 'fy') selectedFyStart -= 1; else selectedYear -= 1;
-          renderYear();
+        if (activePage === 'month' && view.periodViewMode === 'year') {
+          if (view.yearBasis === 'fy') view.selectedFyStart -= 1; else view.selectedYear -= 1;
+          reports.renderYear();
         } else if (activePage === 'month' || activePage === 'budgets') {
-          selectedMonth = F.shiftMonth(selectedMonth, -1);
-          monthTagFilter = 'all';
+          view.selectedMonth = F.shiftMonth(view.selectedMonth, -1);
+          view.monthTagFilter = 'all';
           renderActivePage();
         }
       } else if (e.key === ']') {
-        if (activePage === 'month' && periodViewMode === 'year') {
-          if (yearBasis === 'fy') selectedFyStart += 1; else selectedYear += 1;
-          renderYear();
+        if (activePage === 'month' && view.periodViewMode === 'year') {
+          if (view.yearBasis === 'fy') view.selectedFyStart += 1; else view.selectedYear += 1;
+          reports.renderYear();
         } else if (activePage === 'month' || activePage === 'budgets') {
-          selectedMonth = F.shiftMonth(selectedMonth, 1);
-          monthTagFilter = 'all';
+          view.selectedMonth = F.shiftMonth(view.selectedMonth, 1);
+          view.monthTagFilter = 'all';
           renderActivePage();
         }
       } else if (e.key === '1') {
@@ -2867,6 +2204,33 @@
   }
 
   function boot() {
+    var shell = el('app-shell');
+    var previewDate = '';
+    var upgradeNotice = document.createElement('p');
+    upgradeNotice.setAttribute('role', 'status');
+    upgradeNotice.className = 'card';
+    function showUpgradeNotice(message) {
+      upgradeNotice.textContent = message;
+      document.body.prepend(upgradeNotice);
+    }
+    var storeReady = S.open({
+      since: F.shiftMonth(F.istNowParts().month, -1) + '-01',
+      onBlocked: function () {
+        showUpgradeNotice('Close other Paisawise tabs to finish the database update.');
+      },
+      onVersionChange: function () {
+        showUpgradeNotice('Paisawise was updated in another tab. Reload before making more changes.');
+      },
+      onRecent: Sync.getSession() && function () {
+        if (!Sync.getSession()) return;
+        previewDate = F.istNowParts().date;
+        shell.setAttribute('inert', '');
+        shell.setAttribute('aria-busy', 'true');
+        el('today-balances-card').hidden = true;
+        renderToday(true);
+        shell.hidden = false;
+      }
+    });
     syncThemeUI();
     syncPrivacyUI();
     Forms.init({
@@ -2878,11 +2242,14 @@
       getBudgetRollover: getBudgetRollover,
       setBudgetRolloverTag: setBudgetRolloverTag
     });
-    bindEvents();
     registerServiceWorker();
     requestPersistentStorage();
 
-    S.open().then(function () {
+    storeReady.then(function () {
+      upgradeNotice.remove();
+      bindEvents();
+      shell.removeAttribute('inert');
+      shell.removeAttribute('aria-busy');
       S.subscribe(function () {
         scheduleRender();
       });
@@ -2894,7 +2261,7 @@
       });
 
       var session = Sync.getSession();
-      showAuthView(Boolean(session));
+      showAuthView(Boolean(session), previewDate === F.istNowParts().date);
       if (session) consumePendingQuickAdd();
       var lastRenderedDate = F.istNowParts().date;
       if (Notif) {
@@ -2918,6 +2285,7 @@
         if (Notif) Notif.notifyBannerChange();
       });
     }).catch(function (err) {
+      upgradeNotice.remove();
       showAuthView(false);
       var errEl = el('login-error');
       errEl.hidden = false;

@@ -6,7 +6,12 @@
   'use strict';
 
   var DB_NAME = 'paisawise_finance_v1';
-  var DB_VERSION = 1;
+  var DB_VERSION = 2;
+  var SNAPSHOTS = 'startup_cache';
+  var LARGE_TABLES = ['finance_transactions', 'finance_transaction_tags'];
+  var refreshTimers = {};
+  var revision = 0;
+  var opening = null;
 
   var SYNC_TABLES = [
     'finance_accounts',
@@ -63,6 +68,7 @@
   }
 
   function emitChange(reason) {
+    revision++;
     for (var i = 0; i < listeners.length; i++) {
       try {
         listeners[i](reason || 'change');
@@ -78,9 +84,9 @@
     return table + ':' + id;
   }
 
-  function open() {
-    if (db) return Promise.resolve(db);
-    return new Promise(function (resolve, reject) {
+  function open(options) {
+    if (opening) return opening;
+    opening = new Promise(function (resolve, reject) {
       var req = indexedDB.open(DB_NAME, DB_VERSION);
 
       req.onupgradeneeded = function (event) {
@@ -90,6 +96,13 @@
             database.createObjectStore(name, { keyPath: 'id' });
           }
         });
+        if (!database.objectStoreNames.contains(SNAPSHOTS)) {
+          database.createObjectStore(SNAPSHOTS);
+        }
+        var transactions = req.transaction.objectStore('finance_transactions');
+        if (!transactions.indexNames.contains('by_date')) {
+          transactions.createIndex('by_date', 'occurred_on');
+        }
         if (!database.objectStoreNames.contains('outbox')) {
           database.createObjectStore('outbox', { keyPath: 'key' });
         }
@@ -100,14 +113,105 @@
 
       req.onsuccess = function (event) {
         db = event.target.result;
-        loadAllIntoMemory().then(function () {
+        db.onversionchange = function () {
+          db.close();
+          if (options && options.onVersionChange) options.onVersionChange();
+        };
+        loadAllIntoMemory(options).then(function () {
           resolve(db);
         }, reject);
       };
 
+      req.onblocked = function () {
+        if (options && options.onBlocked) options.onBlocked();
+      };
       req.onerror = function () {
         reject(req.error || new Error('Failed to open local database.'));
       };
+    });
+    return opening;
+  }
+
+  // Invalidate in the same commit as the records, even in another tab.
+  // A new generation also prevents an older reader from repopulating the cache.
+  function writeTransaction(stores) {
+    var changed = LARGE_TABLES.filter(function (name) { return stores.includes(name); });
+    if (!changed.length) return db.transaction(stores, 'readwrite');
+    var tx = db.transaction(stores.concat(SNAPSHOTS), 'readwrite');
+    invalidateSnapshots(tx, changed);
+    tx.addEventListener('complete', function () {
+      changed.forEach(scheduleRefresh);
+    });
+    return tx;
+  }
+
+  function invalidateSnapshots(tx, changed) {
+    var snapshots = tx.objectStore(SNAPSHOTS);
+    changed.forEach(function (name) {
+      snapshots.delete(name);
+      snapshots.put(Date.now() + '-' + Math.random(), name + ':generation');
+    });
+  }
+
+  function cacheable(size) {
+    return size >= 500 && size <= 50000;
+  }
+
+  // Coalesce sync bursts. Read committed rows instead of copying a tab's
+  // in-memory state, which may lack edits made in other open tabs.
+  function scheduleRefresh(name) {
+    clearTimeout(refreshTimers[name]);
+    refreshTimers[name] = setTimeout(function () {
+      if (!cacheable(cache[name].size)) return;
+      try {
+        var tx = db.transaction([name, SNAPSHOTS], 'readonly');
+        readTable(tx, name).catch(function () {}); // Optional, retry on next open.
+      } catch (err) {
+        // Closed during an upgrade.
+      }
+    }, 2000);
+  }
+
+  function readKey(store, key) {
+    return new Promise(function (resolve, reject) {
+      var req = store.get(key);
+      req.onsuccess = function () { resolve(req.result); };
+      req.onerror = function () { reject(req.error); };
+    });
+  }
+
+  // A single structured clone is much cheaper than thousands of IDB records.
+  // Never make a successful read depend on space for this optional copy.
+  function saveSnapshot(name, generation, rows) {
+    if (!cacheable(rows.length)) return;
+    try {
+      var tx = db.transaction(SNAPSHOTS, 'readwrite');
+      var store = tx.objectStore(SNAPSHOTS);
+      var check = store.get(name + ':generation');
+      check.onsuccess = function () {
+        if (check.result === generation) store.put(rows, name);
+      };
+    } catch (err) {
+      // A version change may already have closed this connection.
+    }
+  }
+
+  function readTable(tx, name) {
+    if (!LARGE_TABLES.includes(name)) return readAllFromStore(tx, name);
+    var snapshots = tx.objectStore(SNAPSHOTS);
+    return readKey(snapshots, name).then(function (rows) {
+      if (Array.isArray(rows)) return rows;
+      return readUncached(tx, name);
+    });
+  }
+
+  function readUncached(tx, name) {
+    return Promise.all([
+      readKey(tx.objectStore(SNAPSHOTS), name + ':generation'),
+      readAllFromStore(tx, name)
+    ]).then(function (data) {
+      saveSnapshot(name, data[0], data[1]);
+      return data[1];
     });
   }
 
@@ -123,12 +227,42 @@
     });
   }
 
-  function loadAllIntoMemory() {
+  // Read whole days so equal timestamps keep their primary-key tie order.
+  // Include the previous month for budget rollover and the 30-day average.
+  function readRecent(tx, options) {
     return new Promise(function (resolve, reject) {
-      var allStores = SYNC_TABLES.concat(['outbox', 'meta']);
+      var index = tx.objectStore('finance_transactions').index('by_date');
+      var req = index.openKeyCursor(null, 'prev');
+      var advanced = false;
+      req.onerror = function () { reject(req.error); };
+      req.onsuccess = function () {
+        var cursor = req.result;
+        if (!cursor) return resolve([]);
+        if (!advanced) {
+          advanced = true;
+          cursor.advance(64);
+          return;
+        }
+        var start = cursor.key < options.since ? cursor.key : options.since;
+        // Skip the preview if it would read a large chunk of history twice.
+        var recent = index.getAll(IDBKeyRange.lowerBound(start), 1001);
+        recent.onerror = function () { reject(recent.error); };
+        recent.onsuccess = function () {
+          resolve(recent.result.length > 1000 ? [] : recent.result);
+        };
+      };
+    });
+  }
+
+  function loadAllIntoMemory(options) {
+    return new Promise(function (resolve, reject) {
+      var allStores = SYNC_TABLES.concat(['outbox', 'meta', SNAPSHOTS]);
       var tx = db.transaction(allStores, 'readonly');
-      var tasks = SYNC_TABLES.map(function (t) {
-        return readAllFromStore(tx, t).then(function (rows) {
+      var preview = options && options.onRecent;
+      var tasks = SYNC_TABLES.filter(function (t) {
+        return !preview || t !== 'finance_transactions';
+      }).map(function (t) {
+        return readTable(tx, t).then(function (rows) {
           var map = new Map();
           if (t === 'finance_transaction_tags') txTagLinksByTx = new Map();
           for (var i = 0; i < rows.length; i++) {
@@ -161,7 +295,33 @@
         })
       );
 
-      Promise.all(tasks).then(resolve, reject);
+      var saved;
+      if (preview) {
+        tasks.push(readKey(tx.objectStore(SNAPSHOTS), 'finance_transactions').then(function (rows) {
+          if (Array.isArray(rows)) {
+            saved = rows;
+            return;
+          }
+          return readRecent(tx, options).then(function (recent) {
+            if (recent.filter(function (r) { return !r.deleted_at; }).length <= 50) return;
+            recent.forEach(function (row) { cache.finance_transactions.set(row.id, row); });
+          });
+        }));
+      }
+
+      Promise.all(tasks).then(function () {
+        if (!preview) return;
+        // Queue the full snapshot in this same transaction before yielding.
+        // This preserves unindexed legacy rows and the original iteration order.
+        var full = saved ? Promise.resolve(saved) : readUncached(tx, 'finance_transactions');
+        if (cache.finance_transactions.size) preview();
+        return full.then(function (rows) {
+          var map = new Map();
+          rows.forEach(function (row) { if (row.id) map.set(row.id, row); });
+          cache.finance_transactions = map;
+          revision++;
+        });
+      }).then(resolve, reject);
     });
   }
 
@@ -238,7 +398,7 @@
     });
 
     return new Promise(function (resolve, reject) {
-      var tx = db.transaction(storeNames, 'readwrite');
+      var tx = writeTransaction(storeNames);
       var outStore = tx.objectStore('outbox');
 
       for (var j = 0; j < prepared.length; j++) {
@@ -288,7 +448,7 @@
     if (toPut.length === 0) return Promise.resolve({ applied: 0 });
 
     return new Promise(function (resolve, reject) {
-      var tx = db.transaction([table], 'readwrite');
+      var tx = writeTransaction([table]);
       var st = tx.objectStore(table);
       for (var j = 0; j < toPut.length; j++) {
         st.put(toPut[j]);
@@ -321,7 +481,7 @@
     var idChanged = Boolean(serverRow && serverRow.id && serverRow.id !== localId);
 
     return new Promise(function (resolve, reject) {
-      var tx = db.transaction(stores, 'readwrite');
+      var tx = writeTransaction(stores);
       tx.objectStore('outbox').delete(key);
       if (serverRow && serverRow.id) {
         if (idChanged) {
@@ -356,7 +516,7 @@
     var stores = hasTable ? ['outbox', table] : ['outbox'];
 
     return new Promise(function (resolve, reject) {
-      var tx = db.transaction(stores, 'readwrite');
+      var tx = writeTransaction(stores);
       tx.objectStore('outbox').delete(key);
       if (hasTable) {
         if (serverRow && serverRow.id) {
@@ -394,12 +554,13 @@
   }
 
   function clearUserData() {
-    var allStores = SYNC_TABLES.concat(['outbox', 'meta']);
+    var allStores = SYNC_TABLES.concat(['outbox', 'meta', SNAPSHOTS]);
     return new Promise(function (resolve, reject) {
       var tx = db.transaction(allStores, 'readwrite');
       for (var i = 0; i < allStores.length; i++) {
         tx.objectStore(allStores[i]).clear();
       }
+      invalidateSnapshots(tx, LARGE_TABLES);
       tx.oncomplete = function () {
         SYNC_TABLES.forEach(function (t) { cache[t].clear(); });
         txTagLinksByTx.clear();
@@ -417,6 +578,7 @@
   global.FinanceStore = {
     SYNC_TABLES: SYNC_TABLES,
     open: open,
+    getRevision: function () { return revision; },
     subscribe: subscribe,
     getRows: getRows,
     getById: getById,

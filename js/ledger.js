@@ -5,6 +5,26 @@
 (function (global) {
   'use strict';
 
+  // Keep a bounded set of computed values per store. The revision changes
+  // before subscribers run, including on remote merges, undo and sign-out.
+  var derived = new WeakMap();
+  function memo(store, key, compute) {
+    if (!store.getRevision) return compute();
+    var revision = store.getRevision();
+    var entry = derived.get(store);
+    if (!entry || entry.revision !== revision) {
+      entry = { revision: revision, values: new Map() };
+      derived.set(store, entry);
+    }
+    var values = entry.values;
+    if (!values.has(key)) {
+      var result = compute();
+      if (values.size >= 24) values.delete(values.keys().next().value);
+      values.set(key, result);
+    }
+    return values.get(key);
+  }
+
   function sortByOrderThenName(a, b) {
     var oa = Number(a.sort_order) || 0;
     var ob = Number(b.sort_order) || 0;
@@ -52,6 +72,12 @@
   }
 
   function computeAllAccountBalances(store) {
+    return new Map(memo(store, 'balances', function () {
+      return calculateBalances(store);
+    }));
+  }
+
+  function calculateBalances(store) {
     var balances = new Map();
     var accounts = store.getRows('finance_accounts');
     for (var i = 0; i < accounts.length; i++) {
@@ -139,6 +165,34 @@
     return String(b.created_at || '').localeCompare(String(a.created_at || ''));
   }
 
+  // Keep only the newest entries. Insert after equal keys to match stable sort.
+  function getRecentTransactions(store, limit) {
+    return memo(store, 'recent:' + limit, function () {
+      return calculateRecentTransactions(store, limit);
+    });
+  }
+
+  function calculateRecentTransactions(store, limit) {
+    var recent = [];
+    var count = 0;
+    store.getRows('finance_transactions').forEach(function (tx) {
+      if (tx.deleted_at) return;
+      count++;
+      if (limit <= 0) return;
+      if (recent.length === limit && sortTransactionsDesc(tx, recent[limit - 1]) >= 0) return;
+      var lo = 0;
+      var hi = recent.length;
+      while (lo < hi) {
+        var mid = (lo + hi) >>> 1;
+        if (sortTransactionsDesc(tx, recent[mid]) < 0) hi = mid;
+        else lo = mid + 1;
+      }
+      recent.splice(lo, 0, tx);
+      if (recent.length > limit) recent.pop();
+    });
+    return { rows: recent, hasMore: count > limit };
+  }
+
   function getTransactionsForDate(store, dateStr) {
     return getActiveTransactions(store)
       .filter(function (tx) { return tx.occurred_on === dateStr; })
@@ -146,6 +200,12 @@
   }
 
   function summarizeDay(store, dateStr) {
+    return memo(store, 'day:' + dateStr, function () {
+      return buildDay(store, dateStr);
+    });
+  }
+
+  function buildDay(store, dateStr) {
     var txs = getTransactionsForDate(store, dateStr);
     var spentPaise = 0;
     var incomePaise = 0;
@@ -195,6 +255,12 @@
   }
 
   function summarizeMonth(store, monthStr) {
+    return memo(store, 'month:' + monthStr, function () {
+      return buildMonth(store, monthStr);
+    });
+  }
+
+  function buildMonth(store, monthStr) {
     var txs = getTransactionsForMonth(store, monthStr);
     var incomePaise = 0;
     var expensePaise = 0;
@@ -291,6 +357,12 @@
   }
 
   function get30DayDailyAverage(store, todayStr, format) {
+    return memo(store, 'average:' + todayStr, function () {
+      return calculate30DayDailyAverage(store, todayStr, format);
+    });
+  }
+
+  function calculate30DayDailyAverage(store, todayStr, format) {
     var startStr = format.addDays(todayStr, -29);
     var txs = getActiveTransactions(store);
     var total = 0;
@@ -457,6 +529,12 @@
 
   // Single-pass O(N) period summary across all 12 months (avoids 12 full scans).
   function summarizePeriod(store, monthsList, format) {
+    return memo(store, 'period:' + monthsList.join(','), function () {
+      return buildPeriod(store, monthsList, format);
+    });
+  }
+
+  function buildPeriod(store, monthsList, format) {
     var byMonth = {};
     var months = [];
     for (var mi = 0; mi < monthsList.length; mi++) {
@@ -616,11 +694,11 @@
   }
 
   function summarizeBudgets(store, monthStr, rolloverConfig) {
-    var monthSum = summarizeMonth(store, monthStr);
     var prevMonth = null;
     var prevMonthSum = null;
     var enabledByTag = (rolloverConfig && rolloverConfig.enabledByTag) || {};
     var active = getActiveBudgetsForMonth(store, monthStr);
+    var monthSum = active.length ? summarizeMonth(store, monthStr) : null;
     var totalBaseBudgetedPaise = 0;
     var totalRolloverPaise = 0;
     var totalBudgetedPaise = 0;
@@ -820,6 +898,7 @@
     getTransactionTags: getTransactionTags,
     getMainTag: getMainTag,
     isTransactionPending: isTransactionPending,
+    getRecentTransactions: getRecentTransactions,
     getTransactionsForDate: getTransactionsForDate,
     getTransactionsForMonth: getTransactionsForMonth,
     summarizeDay: summarizeDay,

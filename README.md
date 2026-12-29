@@ -49,12 +49,14 @@ fonts/                      Local woff2 fonts
 icons/                      Local SVG/PNG PWA icons
 js/
   format.js                 Paise <-> INR formatting, IST helpers, escaping
-  store.js                  IndexedDB store, tx-tag index, offline outbox
+  store.js                  IndexedDB store, date index, startup cache, offline outbox
   ledger.js                 Balance, month, budget, CSV, and JSON backup logic
   sync.js                   Supabase Auth, FK-ordered push, parallel delta pull
   ui-forms.js               Transaction drawer and Account/Tag/Budget modals
   notifications.js          In-app daily reminders and 1st-of-month summary
   app.js                    Auth gate, routing, views, theme, SW registration
+  reports.js                On-demand Month and Year / FY reports
+  settings.js               On-demand Settings renderer
 supabase/
   schema.sql                finance_* tables, constraints, triggers, RLS, indexes
   add_payment_mode.sql      Non-destructive migration for payment_mode
@@ -73,6 +75,16 @@ PLAN.md                     Architecture notes and future backlog
    python -m http.server 8000
    ```
 3. **Deploy:** Host directly on **GitHub Pages** (`main` → `/ (root)`). All asset paths are relative (`./`), so it works at root or inside a subdirectory.
+
+   For every release that changes cached files, increment the version in `CACHE_NAME` in `sw.js`. Keep `APP_SHELL` in sync with the published files. The browser serves those files from cache until a new worker installs successfully. Reload after the update notification.
+
+## Startup and offline data
+
+The first launch upgrades the local IndexedDB database to version 2. Close other tabs running the old app if prompted. No Supabase schema changes are required.
+
+For tables with 500–50,000 transactions or transaction-tag links, the app keeps a local copy in IndexedDB for faster reads. Always use FinanceStore for writes. Each write invalidates the affected copy in the same transaction, and a background task refreshes it after two seconds without changes. Sign-out clears the copies with the rest of the local data.
+
+When the transaction copy is unavailable, Today can show a read-only preview from the date index while history loads. Balances and editing wait for the complete history. Both on-demand modules are included in the offline app shell.
 
 ## Keyboard Shortcuts
 

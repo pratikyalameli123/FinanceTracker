@@ -3,10 +3,9 @@
    App-shell cache only. Never intercepts Supabase or non-GET requests.
    ========================================================================== */
 const CACHE_PREFIX = 'paisawise-app-shell-';
-const CACHE_NAME = CACHE_PREFIX + 'v11';
+const CACHE_NAME = CACHE_PREFIX + 'v13';
 
 const APP_SHELL = [
-  './',
   './index.html',
   './styles.css',
   './manifest.webmanifest',
@@ -17,6 +16,8 @@ const APP_SHELL = [
   './js/ui-forms.js',
   './js/notifications.js',
   './js/app.js',
+  './js/reports.js',
+  './js/settings.js',
   './fonts/plus-jakarta-sans-400.woff2',
   './fonts/plus-jakarta-sans-600.woff2',
   './fonts/plus-jakarta-sans-700.woff2',
@@ -32,13 +33,10 @@ const APP_SHELL = [
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches.open(CACHE_NAME)
-      .then((cache) => Promise.all(
-        APP_SHELL.map((url) =>
-          fetch(new Request(url, { cache: 'reload' }))
-            .then((resp) => (resp && resp.ok ? cache.put(url, resp) : undefined))
-            .catch(() => undefined)
-        )
-      ))
+      // Only activate a complete release. Keep the previous shell on failure.
+      .then((cache) => cache.addAll(APP_SHELL.map((url) =>
+        new Request(url, { cache: 'reload' })
+      )))
       .then(() => self.skipWaiting())
   );
 });
@@ -66,46 +64,19 @@ self.addEventListener('fetch', (event) => {
   if (req.method !== 'GET') return;
 
   const url = new URL(req.url);
-  // Never intercept Supabase API/Auth requests or cross-origin traffic.
-  if (url.hostname === 'supabase.co' || url.hostname.endsWith('.supabase.co')) return;
   if (url.origin !== self.location.origin) return;
-
-  const isCodeOrManifest = url.pathname.endsWith('/')
-    || url.pathname.endsWith('.html')
-    || url.pathname.endsWith('.js')
-    || url.pathname.endsWith('.css')
-    || url.pathname.endsWith('.webmanifest');
-
-  if (req.mode === 'navigate' || isCodeOrManifest) {
-    const cacheKey = req.mode === 'navigate' ? './index.html' : req;
-    event.respondWith(
-      fetch(req)
-        .then((resp) => {
-          if (resp && resp.ok) {
-            const copy = resp.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(cacheKey, copy));
-          }
-          return resp;
-        })
-        .catch(() => caches.match(cacheKey, { ignoreSearch: req.mode === 'navigate' }))
-    );
-    return;
+  if (req.mode === 'navigate') {
+    url.search = '';
+    if (url.href === self.registration.scope) url.pathname += 'index.html';
   }
-
-  // Fonts & icons: cache-first with background refresh.
+  // Restrict cache-first handling to known static assets in this scope.
+  if (!shellUrls.has(url.href)) return;
   event.respondWith(
-    caches.match(req).then((cached) => {
-      const networkFetch = fetch(req)
-        .then((resp) => {
-          if (resp && resp.ok) {
-            const copy = resp.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(req, copy));
-          }
-          return resp;
-        })
-        .catch(() => cached);
-
-      return cached || networkFetch;
-    })
+    caches.match(url.href, { cacheName: CACHE_NAME })
+      .then((cached) => cached || fetch(req))
   );
 });
+
+const shellUrls = new Set(APP_SHELL.map((path) =>
+  new URL(path, self.registration.scope).href
+));
