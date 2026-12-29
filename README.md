@@ -57,6 +57,11 @@ js/
   app.js                    Auth gate, routing, views, theme, SW registration
   reports.js                On-demand Month and Year / FY reports
   settings.js               On-demand Settings renderer
+  gate.js                   Optional local PIN screen
+  planner.js                Planner views and forms
+  planning.js               Planner calculations, quick entry and report data
+  statement.js              Bank CSV parsing and import preview
+  monthly-pdf.js            Offline PDF generation
 supabase/
   schema.sql                finance_* tables, constraints, triggers, RLS, indexes
   add_payment_mode.sql      Non-destructive migration for payment_mode
@@ -85,6 +90,23 @@ The first launch upgrades the local IndexedDB database to version 2. Close other
 For tables with 500–50,000 transactions or transaction-tag links, the app keeps a local copy in IndexedDB for faster reads. Always use FinanceStore for writes. Each write invalidates the affected copy in the same transaction, and a background task refreshes it after two seconds without changes. Sign-out clears the copies with the rest of the local data.
 
 When the transaction copy is unavailable, Today can show a read-only preview from the date index while history loads. Balances and editing wait for the complete history. Both on-demand modules are included in the offline app shell.
+
+## Planner and quick entry
+
+Open **Today → Planner & insights** to review spending changes, budget projections, savings goals, shared expenses, loan installments, card limits, scheduled payments and net worth. Save a net worth snapshot to track changes by date. The planner includes active accounts and separately tracked assets and debts. Avoid entering the same balance twice.
+
+- Try `Coffee 120 cash #Food @Pocket` or `income Salary 40000 @Main_Bank` in Quick entry. Use existing tag and account names. The transaction editor opens for review. Templates also open in the editor.
+- Equal splits assume you paid. The other shares become receivables and indivisible paise stay with your share. Updating a goal, EMI or personal balance only updates the plan. Record actual money movements separately.
+- A card needs a Credit Card account. Outstanding amounts use negative account balances and may differ from the statement. The calendar estimates the next payment only. The daily planning figure excludes card estimates to avoid counting recorded purchases twice.
+- **Reports** compares the selected dates with the preceding period of equal length. The monthly summary banner prepares the previous month's report locally when enabled. Download a PDF for visual review or CSV for spreadsheet use. PDF pages are rendered as images.
+- **Settings → Bank CSV & reconciliation** compares account balances with actual balances. For import, use a comma-delimited UTF-8 file with Date, Description and Debit/Credit columns or a signed Amount column. Negative values represent expenses. Dates use YYYY-MM-DD or DD/MM/YYYY. Review payment mode and tags, skip transfers, and check possible duplicates before confirming. Confirmed entries join the normal transaction sync queue.
+- **Settings → Backup reminders & app lock** sets reminders, checks an exported JSON file's timestamp and row counts, and manages the optional 6–12 digit PIN. The PIN covers this browser on reload or when the page is hidden. It does not encrypt data, protect exported files or replace sign-in.
+
+**Before signing out, export JSON.** Planner records and templates are device-local. Signing out clears them along with local bills. Restoring JSON merges planner items by ID. PINs and reminder preferences are excluded. A download request alone cannot confirm that a file was saved.
+
+### Local regression checks
+
+Run `node tests/planner.cjs` with Chrome and `playwright-core` available to Node. The test starts a temporary loopback server, blocks external HTTPS calls and exercises desktop and mobile-width layouts offline with synthetic data.
 
 ## Keyboard Shortcuts
 

@@ -3,7 +3,7 @@
    App-shell cache only. Never intercepts Supabase or non-GET requests.
    ========================================================================== */
 const CACHE_PREFIX = 'paisawise-app-shell-';
-const CACHE_NAME = CACHE_PREFIX + 'v13';
+const CACHE_NAME = CACHE_PREFIX + 'v14';
 
 const APP_SHELL = [
   './index.html',
@@ -16,6 +16,11 @@ const APP_SHELL = [
   './js/ui-forms.js',
   './js/notifications.js',
   './js/app.js',
+  './js/gate.js',
+  './js/planner.js',
+  './js/planning.js',
+  './js/statement.js',
+  './js/monthly-pdf.js',
   './js/reports.js',
   './js/settings.js',
   './fonts/plus-jakarta-sans-400.woff2',

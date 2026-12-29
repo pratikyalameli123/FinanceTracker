@@ -40,6 +40,7 @@
   var cmdkActiveIdx = 0;
   var monthSearchTimer = null;
   var activeBanner = null;
+  var monthlyPdf = null;
   var deferredInstallPrompt = null;
   var toastTimer = null;
   var toastActionFn = null;
@@ -406,7 +407,14 @@
   function showAuthView(signedIn, hasPreview) {
     el('view-login').hidden = signedIn;
     el('app-shell').hidden = !signedIn;
+    if (!signedIn) {
+      monthlyPdf = null;
+      el('planner').close();
+      el('quick-entry').reset();
+      el('backup-due').hidden = true;
+    }
     if (signedIn) {
+      if (hasPreview || activePage !== 'today') backupNotice();
       var session = Sync.getSession();
       el('settings-email-label').textContent = session ? 'Signed in as ' + session.user.email : '';
       el('settings-session-note').textContent = session ? session.user.email : 'Signed in';
@@ -566,6 +574,7 @@
   }
 
   function renderToday(preview) {
+    if (!preview) backupNotice();
     var todayStr = F.istNowParts().date;
     el('today-date-label').textContent = F.formatFullDate(todayStr);
 
@@ -825,6 +834,24 @@
     }).join('');
   }
 
+  // Prepare the monthly summary locally. Only download on an explicit click.
+  async function prepareMonthlyPdf(month) {
+    var uid = getCurrentUserId();
+    if (!uid || F.isPrivacyMode() || el('pin-gate').open) return;
+    if (monthlyPdf && monthlyPdf.month === month && monthlyPdf.revision === S.getRevision()) return;
+    var modules = await Promise.all([import('./planning.js'), import('./monthly-pdf.js')]);
+    if (uid !== getCurrentUserId() || F.isPrivacyMode() || el('pin-gate').open) return;
+    var report = modules[0].makeReport(S, L, S.getMeta(planKey(), []), getRecurringBills(),
+      month + '-01', modules[0].endMonth(month));
+    var draft = { month, revision: S.getRevision(), content: JSON.stringify(report) };
+    monthlyPdf = draft;
+    draft.blob = await modules[1].build(report);
+  }
+
+  function preparedPdf(report) {
+    return monthlyPdf && monthlyPdf.content === JSON.stringify(report) && monthlyPdf.blob;
+  }
+
   function renderInAppBanner(banner) {
     activeBanner = banner || null;
     var wrap = el('inapp-banner');
@@ -836,6 +863,10 @@
     wrap.hidden = false;
     el('inapp-banner-title').textContent = activeBanner.title;
     el('inapp-banner-body').textContent = activeBanner.body;
+    if (activeBanner.kind === 'monthly_summary') {
+      prepareMonthlyPdf(activeBanner.month).catch(function () { monthlyPdf = null; });
+    }
+    el('inapp-banner-report').hidden = activeBanner.kind !== 'monthly_summary';
     el('inapp-banner-primary').textContent = activeBanner.kind === 'monthly_summary'
       ? 'View month'
       : 'Add transaction';
@@ -1052,7 +1083,41 @@
     return true;
   }
 
+  function planKey() { return 'planner:' + getCurrentUserId(); }
+
+  function backupNotice() {
+    var uid = getCurrentUserId();
+    if (!uid) return;
+    var last = S.getMeta('export:' + uid, '');
+    var interval = S.getMeta('backupDays:' + uid, 30);
+    var notice = el('backup-due');
+    var first = S.getMeta('backupStart:' + uid, '');
+    if (!last && !first) {
+      S.setMeta('backupStart:' + uid, F.istNowParts().date).catch(function () {});
+    }
+    notice.hidden = !interval || !(last || first) || F.daysBetweenDates(last || first, F.istNowParts().date) < interval;
+    notice.textContent = 'Backup reminder · ' + (last ? 'Last export requested ' + last : 'No JSON export yet') + ' · Review';
+  }
+
+  async function openPlanner(tab, entry) {
+    var uid = getCurrentUserId();
+    if (!uid || el('planner').open || el('pin-gate').open) return;
+    try {
+      var planner = await import('./planner.js');
+      if (uid !== getCurrentUserId() || el('planner').open || el('pin-gate').open) return;
+      planner.open({ F, S, L, Sync, Forms, uid, key: planKey(), getRecurringBills,
+        getBudgetRollover, showToast, backupNotice, preparedPdf }, tab, entry);
+    } catch (err) { console.error(err); showToast(err.message); }
+  }
+
   function bindEvents() {
+    document.querySelectorAll('[data-plan]').forEach(function (btn) {
+      btn.onclick = function () { openPlanner(btn.dataset.plan); };
+    });
+    el('quick-entry').onsubmit = function (e) {
+      e.preventDefault();
+      openPlanner('templates', this.elements.entry.value.trim());
+    };
     // Theme toggles
     el('login-theme-toggle').addEventListener('click', toggleTheme);
     el('sidebar-theme-btn').addEventListener('click', toggleTheme);
@@ -1613,11 +1678,12 @@
     // Full JSON backup export (includes local recurring bills & budget rollover)
     el('export-json-btn').addEventListener('click', function () {
       var localPrefs = {
+        planner: S.getMeta(planKey(), []),
         recurringBills: getRecurringBills(),
         budgetRollover: getBudgetRollover()
       };
       var backup = L.buildBackupJson(S, localPrefs);
-      var hasLocal = localPrefs.recurringBills.length > 0
+      var hasLocal = localPrefs.planner.length || localPrefs.recurringBills.length > 0
         || Object.keys(localPrefs.budgetRollover.enabledByTag || {}).length > 0;
       if (backup.totalRecords === 0 && !hasLocal) {
         showToast('No data to back up yet');
@@ -1632,7 +1698,13 @@
       a.click();
       document.body.removeChild(a);
       setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
-      showToast('Backed up ' + backup.totalRecords + ' records');
+      var owner = getCurrentUserId();
+      S.setMeta('export:' + owner, F.istNowParts().date).then(function () {
+        return S.setMeta('exportTime:' + owner, backup.exportedAt);
+      }).then(backupNotice).catch(function () {
+        showToast('Could not save the export date');
+      });
+      showToast('JSON export requested. Check your downloads.');
     });
 
     // Full JSON backup import / restore
@@ -1648,7 +1720,7 @@
       if (!userId) return;
 
       var reader = new FileReader();
-      reader.onload = function () {
+      reader.onload = async function () {
         var parsed;
         try {
           parsed = JSON.parse(String(reader.result || ''));
@@ -1860,13 +1932,26 @@
           showToast(skipped > 0 ? 'No valid records found in backup' : 'No records found in backup');
           return;
         }
+        var plans = [];
+        if (hasLocalPrefs && Array.isArray(parsed.localPrefs.planner)) {
+          try {
+            var model = await import('./planning.js');
+            plans = model.restorePlans(parsed.localPrefs.planner, accountIdMap, tagIdMap);
+          } catch (err) { showToast('Invalid planner data. Restore cancelled.'); return; }
+        }
+        if (getCurrentUserId() !== userId) return;
         var msg = 'Restore ' + entries.length + ' record' + (entries.length === 1 ? '' : 's')
           + (skipped > 0 ? ' (' + skipped + ' invalid/duplicate skipped)' : '')
-          + ' and sync to your account?';
+          + ' and sync to your account?' + (plans.length ? ' Also merge ' + plans.length + ' local planner items by ID.' : '');
         var ok = global.confirm(msg);
         if (!ok) return;
         S.putManyLocalAndQueue(entries).then(function () {
           var prefTasks = [];
+          if (plans.length) {
+            var merged = new Map(S.getMeta(planKey(), []).map(function (row) { return [row.id, row]; }));
+            plans.forEach(function (row) { merged.set(row.id, row); });
+            prefTasks.push(S.setMeta(planKey(), Array.from(merged.values())));
+          }
           if (hasLocalPrefs && Array.isArray(parsed.localPrefs.recurringBills)) {
             var restoredBills = parsed.localPrefs.recurringBills.filter(function (b) {
               return b && b.id && String(b.title || '').trim() && Number(b.amount_paise) > 0;
@@ -2092,6 +2177,7 @@
         );
         if (!proceed) return;
       }
+      if (S.getMeta(planKey(), []).length && !global.confirm('Signing out removes local planner data. Export JSON first to keep it. Continue signing out?')) return;
       Sync.signOut().then(function () {
         view.cachedMonthSummary = null;
         view.cachedYearSummary = null;
@@ -2121,7 +2207,7 @@
 
     // Keyboard shortcuts
     document.addEventListener('keydown', function (e) {
-      if (!Sync.getSession()) return;
+      if (!Sync.getSession() || el('planner').open || el('pin-gate').open) return;
       if ((e.ctrlKey || e.metaKey) && (e.key === 'k' || e.key === 'K')) {
         e.preventDefault();
         if (el('cmdk-backdrop').hidden) openCmdk();

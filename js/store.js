@@ -363,12 +363,12 @@
   }
 
   function setMeta(key, value) {
-    metaMap.set(key, value);
     return new Promise(function (resolve, reject) {
       var tx = db.transaction(['meta'], 'readwrite');
       tx.objectStore('meta').put({ key: key, value: value });
-      tx.oncomplete = function () { resolve(); };
+      tx.oncomplete = function () { metaMap.set(key, value); resolve(); };
       tx.onerror = function () { reject(tx.error); };
+      tx.onabort = function () { reject(tx.error || new Error('Local settings could not be saved.')); };
     });
   }
 
